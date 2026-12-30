@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Star Trek: Voyager – Elite Force (Remastered)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #0c0e14;
+      --text: #f3e8d2;
+      --muted: #b7afc4;
+      --orange: #ff9900;
+      --gold: #ffcc66;
+      --peach: #ff9966;
+      --lilac: #cc99cc;
+      --periwinkle: #9999ff;
+      --sky: #66aaff;
+      --red: #cc4444;
+      --radius: 28px;
+      --gap: 10px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Antonio", "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      padding: 18px;
+      min-height: 100vh;
+    }
+
+    .lcars-shell {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    /* Top LCARS Frame */
+    .lcars-top {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      gap: var(--gap);
+      margin-bottom: var(--gap);
+    }
+
+    .elbow-top {
+      background: var(--orange);
+      border-top-left-radius: 56px;
+      min-height: 120px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 14px 16px;
+      color: #000;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      font-size: 1.05rem;
+    }
+
+    .top-right {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hero-title {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 6px 4px 0;
+    }
+
+    .hero-title h1 {
+      color: var(--gold);
+      font-size: clamp(2rem, 4.4vw, 3.3rem);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      line-height: 1.05;
+    }
+
+    .hero-title .stardate {
+      color: var(--lilac);
+      font-size: 1.15rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    .hero-subtitle {
+      color: var(--muted);
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.98rem;
+      max-width: 72ch;
+      padding: 0 4px;
+    }
+
+    .bar-strip {
+      display: grid;
+      grid-template-columns: 1.6fr 0.7fr 2fr 0.4fr 0.9fr;
+      gap: 8px;
+      height: 22px;
+    }
+
+    .seg { border-radius: 12px; }
+    .seg-orange { background: var(--orange); }
+    .seg-lilac { background: var(--lilac); }
+    .seg-gold { background: var(--gold); }
+    .seg-peri { background: var(--periwinkle); }
+    .seg-peach { background: var(--peach); }
+
+    /* Main Grid */
+    .lcars-body {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      gap: var(--gap);
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .nav-btn {
+      display: block;
+      width: 100%;
+      border: 0;
+      border-radius: 0;
+      border-top-right-radius: 18px;
+      border-bottom-right-radius: 18px;
+      padding: 12px 16px;
+      text-align: right;
+      font-family: inherit;
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: 1.3px;
+      text-transform: uppercase;
+      color: #000;
+      cursor: pointer;
+      transition: filter 0.15s ease, transform 0.12s ease;
+    }
+
+    .nav-btn:hover { filter: brightness(1.15); transform: translateX(3px); }
+    .nav-btn.active { filter: brightness(1.22); box-shadow: inset 6px 0 0 #000; }
+
+    .btn-lilac { background: var(--lilac); }
+    .btn-peri { background: var(--periwinkle); }
+    .btn-gold { background: var(--gold); }
+    .btn-peach { background: var(--peach); }
+    .btn-sky { background: var(--sky); }
+
+    .sidebar-spacer {
+      flex: 1;
+      background: var(--orange);
+      min-height: 80px;
+      border-bottom-left-radius: 56px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 16px;
+      color: #000;
+      font-weight: 700;
+      letter-spacing: 1px;
+      font-size: 0.9rem;
+    }
+
+    .content {
+      background: var(--panel);
+      border: 2px solid #232735;
+      border-radius: 22px;
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .pill-link {
+      display: inline-block;
+      padding: 10px 22px;
+      border-radius: 999px;
+      text-decoration: none;
+      color: #000;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      font-size: 1rem;
+      transition: filter 0.15s ease, transform 0.12s ease;
+    }
+
+    .pill-link:hover { filter: brightness(1.14); transform: translateY(-1px); }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    h2 {
+      color: var(--orange);
+      font-size: 1.65rem;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+      border-bottom: 3px solid var(--orange);
+      padding-bottom: 4px;
+    }
+
+    h3 {
+      color: var(--gold);
+      font-size: 1.2rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      margin: 14px 0 6px;
+    }
+
+    p, li {
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #e6dece;
+      font-size: 0.96rem;
+    }
+
+    ul, ol { padding-left: 20px; display: grid; gap: 6px; }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .card {
+      background: #141822;
+      border-left: 6px solid var(--lilac);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+
+    .card.c-gold { border-left-color: var(--gold); }
+    .card.c-peri { border-left-color: var(--periwinkle); }
+    .card.c-orange { border-left-color: var(--orange); }
+    .card.c-sky { border-left-color: var(--sky); }
+
+    .card h4 {
+      color: var(--gold);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      font-size: 1.05rem;
+      margin-bottom: 6px;
+    }
+
+    .card p { font-size: 0.88rem; color: var(--muted); }
+
+    .table-wrap { overflow-x: auto; margin-top: 10px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid #262b3a;
+    }
+
+    th {
+      color: var(--gold);
+      font-family: "Antonio", sans-serif;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      font-size: 0.95rem;
+      background: #161a24;
+    }
+
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+    }
+
+    pre {
+      background: #07080c;
+      border: 1px solid #262b3a;
+      border-left: 4px solid var(--periwinkle);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      color: #cfe3ff;
+      margin: 10px 0;
+    }
+
+    .notice {
+      background: #1b1214;
+      border: 1px solid #5c2a2e;
+      border-left: 6px solid var(--red);
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.88rem;
+      color: #f4d6d6;
+    }
+
+    footer {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      gap: var(--gap);
+      align-items: center;
+    }
+
+    .footer-pill {
+      height: 18px;
+      background: var(--lilac);
+      border-radius: 999px;
+    }
+
+    .footer-text {
+      color: var(--muted);
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.8rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .footer-text a { color: var(--gold); text-decoration: none; }
+    .footer-text a:hover { text-decoration: underline; }
+
+    @media (max-width: 780px) {
+      .lcars-top, .lcars-body, footer { grid-template-columns: 1fr; }
+      .elbow-top { border-top-left-radius: 28px; min-height: 68px; }
+      .sidebar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+      .nav-btn { border-radius: 12px; text-align: center; }
+      .sidebar-spacer { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="lcars-shell">
+    <header class="lcars-top">
+      <div class="elbow-top">
+        <span>LCARS 74656</span>
+        <span>NCC-74656</span>
+      </div>
+      <div class="top-right">
+        <div class="hero-title">
+          <h1>Elite Force : Remastered</h1>
+          <span class="stardate">AwayTeamEF • Vulkan • GPLv2</span>
+        </div>
+        <p class="hero-subtitle">
+          A modern Vulkan PBR shader, TrueType vector LCARS typography, Elite Force II weapon/audio backport,
+          and modern FPS gameplay toolkit for <strong>Star Trek: Voyager – Elite Force</strong> (Single Player + Expansion Pack).
+        </p>
+        <div class="bar-strip" aria-hidden="true">
+          <div class="seg seg-orange"></div>
+          <div class="seg seg-lilac"></div>
+          <div class="seg seg-gold"></div>
+          <div class="seg seg-peri"></div>
+          <div class="seg seg-peach"></div>
+        </div>
+      </div>
+    </header>
+
+    <div class="lcars-body">
+      <nav class="sidebar" aria-label="Remaster Sections">
+        <button class="nav-btn btn-lilac active" data-tab="overview">Overview</button>
+        <button class="nav-btn btn-peri" data-tab="shaders">Vulkan &amp; PBR</button>
+        <button class="nav-btn btn-gold" data-tab="assets">Assets &amp; Fonts</button>
+        <button class="nav-btn btn-peach" data-tab="gameplay">Feel &amp; AI</button>
+        <button class="nav-btn btn-sky" data-tab="recreate">How to Recreate</button>
+        <div class="sidebar-spacer">66/66 MAPS OK</div>
+      </nav>
+
+      <main class="content">
+        <div class="cta-row">
+          <a class="pill-link btn-gold" href="https://github.com/weclock-droid/elite-force-remastered">GitHub Toolkit</a>
+          <a class="pill-link btn-lilac" href="https://github.com/weclock-droid/AwayTeamEF/tree/remaster-vulkan-modern">AwayTeamEF Fork</a>
+          <a class="pill-link btn-peri" href="https://github.com/weclock-droid/elite-force-remastered/blob/main/RETRO_REMASTER_PLAYBOOK.md">Remaster Playbook</a>
+        </div>
+
+        <div class="notice">
+          <strong>Bring Your Own Retail Copy:</strong> This project ships <em>no</em> copyrighted retail files, textures,
+          models, sounds, or media. You must own a legal copy of <strong>Star Trek: Voyager – Elite Force</strong> (GOG or CD)
+          to build and run the remaster. <strong>Elite Force II</strong> is optional for the weapon &amp; audio backport scripts.
+        </div>
+
+        <!-- OVERVIEW -->
+        <section id="tab-overview" class="tab-panel active">
+          <h2>System Overview</h2>
+          <p>
+            Built on Marino Hardin's 64-bit Vulkan port (<strong>AwayTeamEF</strong>), this remaster upgrades visuals,
+            readability, weapon feel, and enemy tactics while leaving original retail files untouched and keeping savegame
+            struct sizes 100% intact.
+          </p>
+          <div class="card-grid">
+            <div class="card c-orange">
+              <h4>Vulkan PBR Pipeline</h4>
+              <p>Micro-bump normal mapping, GGX specular, Fresnel, ACES Filmic tonemapping, HDR bloom, CAS sharpening, and Bayer dithering.</p>
+            </div>
+            <div class="card c-gold">
+              <h4>Vector LCARS Fonts</h4>
+              <p>All bitmap font atlases &amp; HUD digits re-rendered directly from TrueType vectors with exact UV alignment and 0x08 TGA alpha.</p>
+            </div>
+            <div class="card c-peri">
+              <h4>EF2 Backport Scripts</h4>
+              <p>Optional automated Python converters bring EF2 weapons &amp; SFX into EF1 with proper hand-tag counter-rotation and opaque shaders.</p>
+            </div>
+            <div class="card c-sky">
+              <h4>Modern FPS Feel &amp; AI</h4>
+              <p>WASD/raw-mouse controls, FOV 90, weapon sway, hit-markers, directional damage arcs, target HP bar, and smart cover-seeking AI.</p>
+            </div>
+          </div>
+          <h3>Numbered .pk3 Load Order</h3>
+          <p>
+            Because Quake 3's <code>Q_stricmp</code> compares <code>'_'</code> (ASCII 95) <em>after</em> <code>'Z'</code> (ASCII 90),
+            every override layer uses a fixed-width numbered prefix (<code>z10_</code>–<code>z70_</code>) so priority is always deterministic.
+          </p>
+        </section>
+
+        <!-- SHADERS -->
+        <section id="tab-shaders" class="tab-panel">
+          <h2>Vulkan &amp; PBR Shaders</h2>
+          <p>
+            All lighting upgrades live directly inside the AwayTeamEF Vulkan fragment shaders (no map recompiles required),
+            compiled to SPIR-V via <code>patches/compile.py</code>.
+          </p>
+          <ul>
+            <li><strong>Micro-bump normal mapping (<code>light_frag.tmpl</code>):</strong> Screen-space surface gradient from diffuse luminance gives flat corridors real depth.</li>
+            <li><strong>GGX Specular &amp; Schlick Fresnel:</strong> Crisp metallic highlights across consoles, hull plating, and grates with quadratic windowed falloff.</li>
+            <li><strong>ACES Filmic + Bloom (<code>gamma.frag</code>, <code>bloom.frag</code>, <code>blend.frag</code>):</strong> Soft-knee HDR bloom (<code>0.22</code>), 5-tap CAS sharpening (<code>-0.25</code>), subtle vignette, and ordered Bayer dithering.</li>
+            <li><strong>The Shadow Rule:</strong> Never globally lift shadows just to make one prop visible — keep Borg cubes dark and moody, and use a dedicated self-lit shader (<code>z70_ladders.shader</code>) for recessed ladders.</li>
+          </ul>
+          <pre>+set r_fbo 1 +set r_hdr 1 +set r_bloom 1 +set r_bloom_intensity 0.22
++set r_dlightMode 2 +set r_dlightScale 0.85 +set r_dlightIntensity 1.0
++set r_ext_multisample 4 +set r_ext_max_anisotropy 16 +set r_dither 1</pre>
+        </section>
+
+        <!-- ASSETS -->
+        <section id="tab-assets" class="tab-panel">
+          <h2>Asset &amp; Vector Font Pipeline</h2>
+          <p>Different retro asset classes break under a single AI upscaler. Each category uses its own purpose-built tool:</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Tool / Method</th>
+                  <th>Key Lesson</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>World &amp; Tech</td>
+                  <td><code>hd_pipeline.py</code> (4× AI upscale)</td>
+                  <td>Sharpens bulkheads, grates &amp; Borg conduits efficiently.</td>
+                </tr>
+                <tr>
+                  <td>Character Faces</td>
+                  <td><code>fix_faces.py</code> (<code>DAT_x2</code> + Lanczos 65/35)</td>
+                  <td>Avoids uncanny GAN eye/teeth artifacts on low-poly heads.</td>
+                </tr>
+                <tr>
+                  <td>Fonts &amp; HUD Numbers</td>
+                  <td><code>build_vector_fonts.py</code> (TrueType)</td>
+                  <td>Left-align <code>charsgrid_med</code>, match <code>pak0</code> visible digit bounds, force TGA byte 17 = <code>0x08</code>.</td>
+                </tr>
+                <tr>
+                  <td>EF2 Weapons</td>
+                  <td><code>convert_ef2_weapons.py</code></td>
+                  <td>Apply <code>H^T @ R_aim</code>, <code>min_cam_x &gt;= 4.6</code>, opaque RGB base stages, and <code>cull none</code>.</td>
+                </tr>
+                <tr>
+                  <td>EF2 Audio</td>
+                  <td><code>build_ef2_audio.py</code></td>
+                  <td>Extracts punchier weapon &amp; footstep SFX from your EF2 install.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- GAMEPLAY -->
+        <section id="tab-gameplay" class="tab-panel">
+          <h2>Modern FPS Feel &amp; Smart AI</h2>
+          <div class="card-grid">
+            <div class="card c-peach">
+              <h4>Tactile Weapon Feel</h4>
+              <p>Frame-rate-independent angular-velocity weapon sway, positional lag, subtle strafe roll (±1.1°), figure-8 breathing sway, and spring-damped recoil.</p>
+            </div>
+            <div class="card c-lilac">
+              <h4>Combat Feedback</h4>
+              <p>LCARS hit-markers + kill-confirm audio, directional damage arcs around the crosshair, target health bar, low-HP pulse, and shield shimmer.</p>
+            </div>
+            <div class="card c-gold">
+              <h4>Smart, Fair AI</h4>
+              <p>Cover-seeking and sharper tactical reactions in <code>NPC_behavior.cpp</code> &amp; <code>AI_Scavenger.cpp</code> behind <code>g_smartAI "1"</code> without bullet-sponge HP.</p>
+            </div>
+          </div>
+          <h3>Modern Controls Preset</h3>
+          <p>Drop <code>launchers/modern-controls.cfg</code> into your <code>baseEF</code> folder and run <code>exec modern-controls.cfg</code> for WASD, <code>Space</code> jump, <code>Ctrl</code>/<code>C</code> crouch, <code>Shift</code> walk, <code>E</code>/<code>F</code> interact, <code>F5</code>/<code>F9</code> quicksave/load, raw mouse, and FOV 90.</p>
+        </section>
+
+        <!-- RECREATE -->
+        <section id="tab-recreate" class="tab-panel">
+          <h2>How to Recreate Locally</h2>
+          <ol>
+            <li>Copy <code>pak0.pk3</code>–<code>pak3.pk3</code> from your legal GOG/CD install into a new workspace's <code>BaseEF/</code> directory.</li>
+            <li>Clone the <a style="color:var(--gold)" href="https://github.com/weclock-droid/AwayTeamEF/tree/remaster-vulkan-modern">AwayTeamEF remaster branch</a>, run <code>patches/compile.py</code>, and compile <code>efsp.exe</code> + <code>efgame.dll</code>.</li>
+            <li>Run <code>python tools\build_vector_fonts.py</code> to generate <code>z40_hd_hud_fonts.pk3</code> locally.</li>
+            <li>(Optional) If you own <em>Elite Force II</em>, run <code>convert_ef2_weapons.py</code> and <code>build_ef2_audio.py</code>.</li>
+            <li>Copy <code>launchers/modern-controls.cfg</code> into your <code>baseEF</code> home directory and launch via <code>launchers/launch-efsp.vbs</code> or <code>launchers/run-efsp.bat</code>.</li>
+          </ol>
+          <p style="margin-top:12px;">
+            Want to apply the same approach to another classic game? Check out our reusable
+            <a style="color:var(--gold)" href="https://github.com/weclock-droid/elite-force-remastered/blob/main/RETRO_REMASTER_PLAYBOOK.md">Retro Game Remastering Playbook</a>.
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <footer>
+      <div class="footer-pill"></div>
+      <div class="footer-text">
+        <span>Built on <a href="https://github.com/marinohardin/AwayTeamEF">AwayTeamEF</a> &amp; <code>lilium-voyager</code> • GPLv2</span>
+        <span>Unofficial fan remaster toolkit • Star Trek &copy; Paramount / CBS Studios</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.nav-btn');
+    const panels = document.querySelectorAll('.tab-panel');
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        buttons.forEach(b => b.classList.remove('active'));
+        panels.forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + target).classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>

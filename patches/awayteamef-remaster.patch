@@ -1,0 +1,1499 @@
+diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
+index c8542bf..9730722 100755
+--- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
++++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
+@@ -15,13 +15,15 @@ layout(location = 0) out vec4 out_color;
+ //layout(constant_id = 3) const float threshold = 0.6;
+ layout(constant_id = 4) const float factor = 0.5;
+ 
+-//const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
+-
+ void main()
+ {
+-	vec3 base = texture(texture0, tex_coord).rgb + texture(texture1, tex_coord).rgb + texture(texture2, tex_coord).rgb + texture(texture3, tex_coord).rgb;
++	// Weighted multi-scale pyramid blend: crisp inner glow (LCARS/phasers) + soft outer halo
++	vec3 base = texture( texture0, tex_coord ).rgb * 1.15
++	          + texture( texture1, tex_coord ).rgb * 0.95
++	          + texture( texture2, tex_coord ).rgb * 0.70
++	          + texture( texture3, tex_coord ).rgb * 0.45;
+ 
+-	if ( dot(base,base) == 0.0 )
++	if ( dot( base, base ) <= 1e-6 )
+ 	{
+ 		discard;
+ 	}
+diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/bloom.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/bloom.frag
+index 756779e..ad9cec3 100755
+--- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/bloom.frag
++++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/bloom.frag
+@@ -14,79 +14,45 @@ layout(constant_id = 3) const float threshold = 0.6;
+ layout(constant_id = 5) const int extract_mode = 0;
+ layout(constant_id = 6) const int base_modulate = 0;
+ 
+-//const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
++const vec3 LUMA_WEIGHTS = vec3( 0.2126, 0.7152, 0.0722 );
+ 
+ void main() {
+-	vec3 base = texture(texture0, frag_tex_coord).rgb;
++	vec3 base = max( texture( texture0, frag_tex_coord ).rgb, vec3( 0.0 ) );
+ 
+-	if ( extract_mode == 1 ) // (r+g+b)/3 >= threshold
++	float brightness;
++	if ( extract_mode == 1 ) // (r+g+b)/3
+ 	{
+-		if ( (base.r + base.g + base.b) * 0.33333333 >= threshold)
+-		{
+-			if ( base_modulate != 0 )
+-			{
+-				if ( base_modulate == 1 )
+-				{
+-					base *= base;
+-				}
+-				else
+-				{
+-					const vec3 luma = { 0.2126, 0.7152, 0.0722 };
+-					base *= dot( luma, base.rgb );
+-				}
+-			}
+-			out_color = vec4( base, 1.0 );
+-		}
+-		else
+-		{
+-			out_color = vec4( 0.0 );
+-		}
++		brightness = ( base.r + base.g + base.b ) * 0.33333333;
+ 	}
+-	else if ( extract_mode == 2 ) // luma(r,g,b) >= threshold
++	else if ( extract_mode == 2 ) // luma(r,g,b)
+ 	{
+-		const vec3 luma = { 0.2126, 0.7152, 0.0722 };
+-		const float v = dot( luma, base.rgb );
+-		if ( v >= threshold )
+-		{
+-			if ( base_modulate != 0 )
+-			{
+-				if ( base_modulate == 1 )
+-				{
+-					base *= base;
+-				}
+-				else
+-				{
+-					base *= v;
+-				}
+-			}
+-			out_color = vec4( base, 1.0 );
+-		}
+-		else
+-		{
+-			out_color = vec4( 0.0 );
+-		}
++		brightness = dot( LUMA_WEIGHTS, base );
+ 	}
+-	else // default case
++	else // max(r,g,b)
+ 	{
+-		if ( base.r >= threshold || base.g >= threshold || base.b >= threshold ) // (r|g|b) >= threshold
+-		{
+-			if ( base_modulate != 0 )
+-			{
+-				if ( base_modulate == 1 )
+-				{
+-					base *= base;
+-				}
+-				else
+-				{
+-					const vec3 luma = { 0.2126, 0.7152, 0.0722 };
+-					base *= dot( luma, base.rgb );
+-				}
+-			}
+-			out_color = vec4( base, 1.0 );
+-		}
+-		else
+-		{
+-			out_color = vec4( 0.0 );
+-		}
++		brightness = max( base.r, max( base.g, base.b ) );
+ 	}
++
++	// Smooth quadratic soft-knee threshold
++	float knee = max( threshold * 0.35, 0.05 );
++	float soft = clamp( brightness - threshold + knee, 0.0, 2.0 * knee );
++	soft = ( soft * soft ) / ( 4.0 * knee );
++	float contribution = max( brightness - threshold, soft ) / max( brightness, 1e-4 );
++	contribution = clamp( contribution, 0.0, 1.0 );
++
++	vec3 result = base * contribution;
++
++	if ( base_modulate == 1 )
++	{
++		result *= base;
++	}
++	else if ( base_modulate == 2 )
++	{
++		result *= dot( LUMA_WEIGHTS, base );
++	}
++
++	// Firefly clamp to prevent 16-bit HDR spikes from blowing out the bloom buffer
++	result = min( result, vec3( 6.0 ) );
++
++	out_color = vec4( result, 1.0 );
+ }
+diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag
+index becbd0e..7c45996 100755
+--- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag
++++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag
+@@ -15,7 +15,7 @@ layout(constant_id = 8) const int depth_r = 255;
+ layout(constant_id = 9) const int depth_g = 255;
+ layout(constant_id = 10) const int depth_b = 255;
+ 
+-const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
++const vec3 sRGB = vec3( 0.2126, 0.7152, 0.0722 );
+ 
+ const int bayerSize = 8;
+ const float bayerMatrix[bayerSize * bayerSize] = {
+@@ -46,8 +46,36 @@ vec3 dither(vec3 color) {
+ 	return cDithered / depth;
+ }
+ 
++// Gentle 5-tap Contrast-Adaptive Sharpening (CAS), clamped to local min/max to avoid ringing
++vec3 sampleCAS(vec2 uv) {
++	vec2 texel = 1.0 / vec2(textureSize(texture0, 0));
++	vec3 c = max(texture(texture0, uv).rgb, vec3(0.0));
++	vec3 n = max(texture(texture0, uv + vec2(0.0, -texel.y)).rgb, vec3(0.0));
++	vec3 s = max(texture(texture0, uv + vec2(0.0,  texel.y)).rgb, vec3(0.0));
++	vec3 w = max(texture(texture0, uv + vec2(-texel.x, 0.0)).rgb, vec3(0.0));
++	vec3 e = max(texture(texture0, uv + vec2( texel.x, 0.0)).rgb, vec3(0.0));
++
++	vec3 mn = min(c, min(min(n, s), min(w, e)));
++	vec3 mx = max(c, max(max(n, s), max(w, e)));
++
++	float amp = clamp(min(dot(mn, sRGB), 1.0 - dot(mx, sRGB)) / max(dot(mx, sRGB), 1e-4), 0.0, 1.0);
++	float weight = -0.25 * amp * 0.25;
++	vec3 sharpened = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);
++	return clamp(sharpened, mn, mx);
++}
++
++// ACES Filmic Tonemapping (Narkowicz 2015 fit)
++vec3 acesFilm(vec3 x) {
++	const float a = 2.51;
++	const float b = 0.03;
++	const float c = 2.43;
++	const float d = 0.59;
++	const float e = 0.14;
++	return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
++}
++
+ void main() {
+-	vec3 base = texture(texture0, frag_tex_coord).rgb;
++	vec3 base = sampleCAS(frag_tex_coord);
+ 
+ 	if ( greyscale == 1 )
+ 	{
+@@ -59,13 +87,29 @@ void main() {
+ 		base = mix(base, luma, greyscale);
+ 	}
+ 
++	// Apply overbright scale before ACES tonemapping so HDR highlights roll off smoothly
++	vec3 scaled = max(base * obScale, vec3(0.0));
++
++	// Convert to linear, apply rich ACES filmic tonemapping for deep, mysterious darks & glowing accents
++	vec3 linearIn = pow(scaled, vec3(2.2));
++	vec3 mappedLinear = acesFilm(linearIn * 1.12) / acesFilm(vec3(3.8));
++	vec3 mapped = pow(clamp(mappedLinear, 0.0, 1.0), vec3(1.0 / 2.2));
++
++	// Blend gently with un-tonemapped output so LCARS menus/HUD remain crisp and readable
++	vec3 color = mix(clamp(scaled, 0.0, 1.0), mapped, 0.85);
++
++	// Subtle cinematic vignette (~6% corner falloff)
++	float vigDist = length(frag_tex_coord - vec2(0.5)) * 1.4142;
++	float vig = 1.0 - 0.06 * smoothstep(0.55, 1.35, vigDist);
++	color *= vig;
++
+ 	if ( gamma != 1.0 )
+ 	{
+-		out_color = vec4(pow(base, vec3(gamma)) * obScale, 1);
++		out_color = vec4(pow(max(color, vec3(0.0)), vec3(gamma)), 1.0);
+ 	}
+ 	else
+ 	{
+-		out_color = vec4(base * obScale, 1);
++		out_color = vec4(color, 1.0);
+ 	}
+ 
+ 	if ( ditherMode == 1 ) {
+diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/light_frag.tmpl b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/light_frag.tmpl
+index 88d82b4..10372c7 100755
+--- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/light_frag.tmpl
++++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/light_frag.tmpl
+@@ -82,17 +82,18 @@ void main() {
+ 	vec3 nL = normalize(LL.xyz); // normalized light vector
+ 	vec3 nV = normalize(V.xyz);	// normalized view vector
+ 
+-	// light intensity
+-	float intensFactor = 1.0 - (dot(LL.xyz, LL.xyz) * lightColorRadius.w);
++	// smooth quadratic windowed falloff
++	float att = clamp( 1.0 - ( dot( LL.xyz, LL.xyz ) * lightColorRadius.w ), 0.0, 1.0 );
+ #else
+ 	vec3 nL = normalize(L.xyz);	// normalized light vector
+ 	vec3 nV = normalize(V.xyz);	// normalized view vector
+ 
+-	// light intensity
+-	float intensFactor = 1.0 - dot(L.xyz, L.xyz) * lightColorRadius.w;
++	// smooth quadratic windowed falloff
++	float att = clamp( 1.0 - dot( L.xyz, L.xyz ) * lightColorRadius.w, 0.0, 1.0 );
+ #endif
+ 
+-	if (intensFactor <= 0.0)
++	float intensFactor = att * att;
++	if ( intensFactor <= 0.0 )
+ 		discard;
+ 	vec3 intens = lightColorRadius.rgb * intensFactor;
+ 
+@@ -101,24 +102,63 @@ void main() {
+ 	base.xyz = base.xyz * ( 1.0 - fog.a );
+ #endif
+ 
+-	// Lambertian diffuse reflection term (N.L)
+-	float diffuse = dot(N, nL);
++	vec3 nN = normalize(N);
++	float luma = dot( base.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
++
++	// Real-time unparametrized surface-gradient bump mapping (Schüler) from texture luminance
++	vec3 pos = -V.xyz;
++	vec3 dpdx = dFdx( pos );
++	vec3 dpdy = dFdy( pos );
++	vec3 r1 = cross( dpdy, nN );
++	vec3 r2 = cross( nN, dpdx );
++	float det = dot( dpdx, r1 );
++	if ( abs( det ) > 1e-6 ) {
++		float dBdx = dFdx( luma );
++		float dBdy = dFdy( luma );
++		vec3 surfGrad = sign( det ) * ( dBdx * r1 + dBdy * r2 );
++		nN = normalize( abs( det ) * nN - 0.55 * surfGrad );
++	}
++
++	float ndl = dot(nN, nL);
++	float ndv = dot(nN, nV);
++	vec3 H = normalize(nL + nV);
++	float ndh = dot(nN, H);
++	float hdv = clamp( dot( H, nV ), 0.0, 1.0 );
+ 
+-	// specular reflection term (N.H)
+-	float specFactor = dot(N, normalize(nL + nV));
++	float diffuse;
++	float specNdh;
++	float fresnelNdv;
+ 
+ 	if ( abs_light != 0 )
+ 	{
+ 		// make sure that light and eye vectors are on the same plane side
+-		if ( diffuse * dot(N, nV) <= 0 )
++		if ( ndl * ndv <= 0.0 )
+ 			discard;
+ 
+-		diffuse = abs( diffuse );
+-		specFactor = abs( specFactor );
++		diffuse = max( abs( ndl ), 0.0 );
++		specNdh = max( abs( ndh ), 0.0 );
++		fresnelNdv = max( abs( ndv ), 0.0 );
+ 	}
++	else
++	{
++		// Subtle wrapped diffuse for softer roll-off on dynamic lights
++		diffuse = clamp( ( ndl + 0.15 ) / 1.15, 0.0, 1.0 );
++		specNdh = max( ndh, 0.0 );
++		fresnelNdv = max( ndv, 0.0 );
++	}
++
++	// PBR-style GGX (Trowbridge-Reitz) NDF + Schlick Fresnel derived from surface luminance
++	float metallic = clamp( ( luma - 0.25 ) * 0.9, 0.0, 0.65 );
++	float roughness = mix( 0.68, 0.22, clamp( luma * 1.25, 0.0, 1.0 ) );
++	float a = roughness * roughness;
++	float a2 = a * a;
++	float denom = ( specNdh * specNdh * ( a2 - 1.0 ) + 1.0 );
++	float D = a2 / max( 3.14159265 * denom * denom, 1e-4 );
++	vec3 F0 = mix( vec3( 0.04 ), base.rgb, metallic );
++	vec3 F = F0 + ( 1.0 - F0 ) * pow( clamp( 1.0 - hdv, 0.0, 1.0 ), 5.0 );
++	vec3 spec = D * F * ( 0.18 + 0.22 * fresnelNdv );
+ 
+-	//float spec = pow(specFactor, 8.0) * 0.25;
+-	vec4 spec = vec4(pow(specFactor, 10.0)*0.25) * base * 0.8;
++	vec3 finalRgb = ( base.rgb * diffuse * ( 1.0 - metallic * 0.35 ) + spec * max( diffuse, 0.12 ) ) * intens;
+ 
+-	out_color = (base * vec4(diffuse) + spec) * vec4(intens, 1.0);
++	out_color = vec4( max( finalRgb, vec3( 0.0 ) ), base.a );
+ }
+diff --git a/EFAndroid-SP/app/jni/efcode/sys/sys_coop_net.c b/EFAndroid-SP/app/jni/efcode/sys/sys_coop_net.c
+index 9209b42..d69f655 100644
+--- a/EFAndroid-SP/app/jni/efcode/sys/sys_coop_net.c
++++ b/EFAndroid-SP/app/jni/efcode/sys/sys_coop_net.c
+@@ -1653,7 +1653,7 @@ void CoopNet_HostFrameEnd( void )
+ 	if ( !coopHost.sndbufSet )
+ 	{
+ 		int size = 4 * 1024 * 1024;
+-		setsockopt( coopHostSock, SOL_SOCKET, SO_SNDBUF, &size, sizeof( size ) );
++		setsockopt( coopHostSock, SOL_SOCKET, SO_SNDBUF, (const char *)&size, sizeof( size ) );
+ 		coopHost.sndbufSet = 1;
+ 	}
+ 	for ( int i = 0; i < count; i++ )
+@@ -1874,7 +1874,7 @@ static void CoopGuestStart( const char *address )
+ 	}
+ 	{
+ 		int size = 8 * 1024 * 1024;		// whole-world frames come in a burst of fragments
+-		setsockopt( fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof( size ) );
++		setsockopt( fd, SOL_SOCKET, SO_RCVBUF, (const char *)&size, sizeof( size ) );
+ 	}
+ 	coopGuest.sock = fd;
+ 	coopGuest.state = COOP_GUEST_CONNECTING;
+diff --git a/EFAndroid-SP/app/jni/engine/CMakeLists.txt b/EFAndroid-SP/app/jni/engine/CMakeLists.txt
+index ebda93c..c28ae3d 100644
+--- a/EFAndroid-SP/app/jni/engine/CMakeLists.txt
++++ b/EFAndroid-SP/app/jni/engine/CMakeLists.txt
+@@ -327,7 +327,7 @@ endif()
+ 
+ target_include_directories(efsp PRIVATE
+   ${EF_COMPAT_DIR}               # android/log.h shim
+-  ${EF} ${EF}/zlib ${EF}/jpeg-8c ${EF}/AL
++  ${EF} ${EF}/zlib ${EF}/jpeg-8c $<$<COMPILE_LANGUAGE:C>:${EF}/AL>
+   ${EF}/libmad-0.15.1b ${EF}/libmad-0.15.1b/include
+   ${SP})
+ 
+diff --git a/efgame/src/cgame/cg_draw.cpp b/efgame/src/cgame/cg_draw.cpp
+index 69511e1..74f560d 100755
+--- a/efgame/src/cgame/cg_draw.cpp
++++ b/efgame/src/cgame/cg_draw.cpp
+@@ -990,6 +990,16 @@ CROSSHAIR
+ */
+ 
+ 
++typedef struct {
++	vec3_t origin;
++	int time;
++	qboolean shieldHit;
++} dmgInd_t;
++
++static dmgInd_t s_dmgInd[4];
++static int s_dmgIndNext = 0;
++static int s_lastShieldHitTime = -1000;
++
+ /*
+ =================
+ CG_DrawCrosshair
+@@ -1100,9 +1110,204 @@ static void CG_DrawCrosshair(void) {
+ 
+ 	hShader = cgs.media.crosshairShader[ cg_drawCrosshair.integer % NUM_CROSSHAIRS ];
+ 
++	// Modern friendly/hostile crosshair tinting + compact LCARS target health bar
++	qboolean hasHostileTarget = qfalse;
++	gentity_t *targetEnt = NULL;
++	if ( cg_modernWeapons.integer && cg.crosshairClientNum > 0 && cg.crosshairClientNum < ENTITYNUM_WORLD && ( cg.time - cg.crosshairClientTime ) < 200 ) {
++		gentity_t *crossEnt = &g_entities[cg.crosshairClientNum];
++		gentity_t *pEnt = &g_entities[0];
++		if ( crossEnt->client && crossEnt->health > 0 && pEnt->client ) {
++			vec4_t xColor;
++			if ( pEnt->client->playerTeam == crossEnt->client->playerTeam ) {
++				xColor[0] = 0.25f; xColor[1] = 1.0f; xColor[2] = 0.45f; xColor[3] = 0.95f;
++			} else {
++				xColor[0] = 1.0f; xColor[1] = 0.30f; xColor[2] = 0.22f; xColor[3] = 0.95f;
++				hasHostileTarget = qtrue;
++				targetEnt = crossEnt;
++			}
++			cgi_R_SetColor( xColor );
++		}
++	}
++
+ 	cgi_R_DrawStretchPic( x + cg.refdef.x + 0.5 * (cg.refdef.width - w),
+ 		y + cg.refdef.y + 0.5 * (cg.refdef.height - h),
+ 		w, h, 0, 0, 1, 1, hShader );
++	cgi_R_SetColor( NULL );
++
++	float cx = x + cg.refdef.x + 0.5f * cg.refdef.width;
++	float cy = y + cg.refdef.y + 0.5f * cg.refdef.height;
++
++	// Compact LCARS target health bar under crosshair for hostile NPCs
++	if ( hasHostileTarget && targetEnt && targetEnt->client ) {
++		float maxHp = (float)( targetEnt->max_health > 0 ? targetEnt->max_health : 100 );
++		float frac = (float)targetEnt->health / maxHp;
++		if ( frac < 0.0f ) frac = 0.0f;
++		if ( frac > 1.0f ) frac = 1.0f;
++		float bw = 56.0f * cgs.screenYScale;
++		float bh = 4.0f * cgs.screenYScale;
++		float bx = cx - bw * 0.5f;
++		float by = cy + 22.0f * cgs.screenYScale;
++		vec4_t bgCol = { 0.05f, 0.05f, 0.08f, 0.65f };
++		vec4_t fgCol = { 1.0f, 0.35f + 0.35f * frac, 0.14f, 0.92f };
++		cgi_R_SetColor( bgCol );
++		cgi_R_DrawStretchPic( bx - 1.0f, by - 1.0f, bw + 2.0f, bh + 2.0f, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_SetColor( fgCol );
++		cgi_R_DrawStretchPic( bx, by, bw * frac, bh, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_SetColor( NULL );
++	}
++
++	// Directional damage indicator ticks (3-segment LCARS arc around crosshair)
++	if ( cg_modernWeapons.integer ) {
++		float radius = 44.0f * cgs.screenYScale;
++		float segW = 3.0f * cgs.screenYScale;
++		float segL = 10.0f * cgs.screenYScale;
++		for ( int i = 0; i < 4; i++ ) {
++			int dt = cg.time - s_dmgInd[i].time;
++			if ( s_dmgInd[i].time <= 0 || dt < 0 || dt >= 800 ) {
++				continue;
++			}
++			float alpha = ( 1.0f - (float)dt / 800.0f ) * 0.90f;
++			vec3_t toSrc;
++			VectorSubtract( s_dmgInd[i].origin, cg.refdef.vieworg, toSrc );
++			float dotFwd = DotProduct( toSrc, cg.refdef.viewaxis[0] );
++			float dotLeft = DotProduct( toSrc, cg.refdef.viewaxis[1] );
++			float sx = -dotLeft;
++			float sy = -dotFwd;
++			float len = sqrtf( sx * sx + sy * sy );
++			if ( len < 1e-3f ) {
++				sx = 0.0f; sy = 1.0f;
++			} else {
++				sx /= len; sy /= len;
++			}
++			vec4_t dCol;
++			if ( s_dmgInd[i].shieldHit ) {
++				dCol[0] = 0.25f; dCol[1] = 0.80f; dCol[2] = 1.0f; dCol[3] = alpha;
++			} else {
++				dCol[0] = 1.0f; dCol[1] = 0.20f; dCol[2] = 0.15f; dCol[3] = alpha;
++			}
++			cgi_R_SetColor( dCol );
++			float angle = atan2f( sy, sx );
++			for ( int s = -1; s <= 1; s++ ) {
++				float a = angle + s * 0.18f;
++				float px = cx + cosf( a ) * radius - segW * 0.5f;
++				float py = cy + sinf( a ) * radius - segL * 0.5f;
++				cgi_R_DrawStretchPic( px, py, segW, segL, 0, 0, 1, 1, cgs.media.whiteShader );
++			}
++			cgi_R_SetColor( NULL );
++		}
++	}
++
++	// Subtle LCARS-style hit-marker & kill-confirm brackets
++	extern int s_hitMarkerTime;
++	extern qboolean s_hitMarkerKill;
++	if ( cg_modernWeapons.integer && cg.time >= s_hitMarkerTime && ( cg.time - s_hitMarkerTime ) < 220 ) {
++		float age = (float)( cg.time - s_hitMarkerTime ) / 220.0f;
++		float alpha = 1.0f - age;
++		vec4_t hmColor;
++		if ( s_hitMarkerKill ) {
++			hmColor[0] = 1.0f; hmColor[1] = 0.22f; hmColor[2] = 0.12f; hmColor[3] = alpha;
++		} else {
++			hmColor[0] = 1.0f; hmColor[1] = 0.78f; hmColor[2] = 0.25f; hmColor[3] = alpha;
++		}
++		float gap = ( s_hitMarkerKill ? 8.0f : 6.0f ) * cgs.screenYScale + age * 4.0f * cgs.screenYScale;
++		float len = ( s_hitMarkerKill ? 8.0f : 6.0f ) * cgs.screenYScale;
++		float thick = 2.0f * cgs.screenYScale;
++
++		cgi_R_SetColor( hmColor );
++		cgi_R_DrawStretchPic( cx - gap - len, cy - thick * 0.5f, len, thick, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( cx + gap,       cy - thick * 0.5f, len, thick, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( cx - thick * 0.5f, cy - gap - len, thick, len, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( cx - thick * 0.5f, cy + gap,       thick, len, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_SetColor( NULL );
++	}
++}
++
++void CG_NotePlayerDamaged( const vec3_t attackerPos, qboolean shieldHit ) {
++	if ( !cg.snap ) {
++		return;
++	}
++	int idx = s_dmgIndNext & 3;
++	s_dmgIndNext++;
++	if ( attackerPos ) {
++		VectorCopy( attackerPos, s_dmgInd[idx].origin );
++	} else {
++		VectorCopy( cg.refdef.vieworg, s_dmgInd[idx].origin );
++	}
++	s_dmgInd[idx].time = cg.time;
++	s_dmgInd[idx].shieldHit = shieldHit;
++	if ( shieldHit ) {
++		s_lastShieldHitTime = cg.time;
++	}
++}
++
++static void CG_DrawModernScreenFeedback( void ) {
++	if ( !cg_modernWeapons.integer || !cg.snap ) {
++		return;
++	}
++	int hp = cg.snap->ps.stats[STAT_HEALTH];
++	float sw = (float)cgs.glconfig.vidWidth;
++	float sh = (float)cgs.glconfig.vidHeight;
++
++	if ( hp > 0 && hp <= 25 ) {
++		float pulse = 0.10f + 0.10f * ( 0.5f + 0.5f * sinf( cg.time * 0.009f ) );
++		float e = 22.0f * cgs.screenYScale;
++		vec4_t col = { 0.90f, 0.08f, 0.06f, pulse };
++		cgi_R_SetColor( col );
++		cgi_R_DrawStretchPic( 0, 0, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( 0, sh - e, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( 0, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( sw - e, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_SetColor( NULL );
++	}
++
++	int sAge = cg.time - s_lastShieldHitTime;
++	if ( s_lastShieldHitTime > 0 && sAge >= 0 && sAge < 220 ) {
++		float alpha = 0.22f * ( 1.0f - (float)sAge / 220.0f );
++		float e = 16.0f * cgs.screenYScale;
++		vec4_t col = { 0.22f, 0.78f, 1.0f, alpha };
++		cgi_R_SetColor( col );
++		cgi_R_DrawStretchPic( 0, 0, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( 0, sh - e, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( 0, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_DrawStretchPic( sw - e, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
++		cgi_R_SetColor( NULL );
++	}
++}
++
++int s_hitMarkerTime = -1000;
++qboolean s_hitMarkerKill = qfalse;
++static int s_lastHitAudioTime = -1000;
++static sfxHandle_t s_hitTickSnd = 0;
++static sfxHandle_t s_killConfirmSnd = 0;
++
++void CG_NotePlayerHit( qboolean isKill ) {
++	if ( !cg.snap ) {
++		return;
++	}
++	if ( !isKill && s_hitMarkerKill && ( cg.time - s_hitMarkerTime ) < 150 ) {
++		return;
++	}
++	s_hitMarkerTime = cg.time;
++	s_hitMarkerKill = isKill;
++	if ( cg_modernWeapons.integer ) {
++		if ( !s_hitTickSnd ) {
++			s_hitTickSnd = cgi_S_RegisterSound( "sound/interface/button3.wav" );
++		}
++		if ( !s_killConfirmSnd ) {
++			s_killConfirmSnd = cgi_S_RegisterSound( "sound/interface/button4.wav" );
++		}
++		if ( isKill ) {
++			if ( s_killConfirmSnd ) {
++				cgi_S_StartLocalSound( s_killConfirmSnd, CHAN_LOCAL_SOUND );
++			}
++			s_lastHitAudioTime = cg.time;
++		} else if ( cg.time < s_lastHitAudioTime || ( cg.time - s_lastHitAudioTime ) >= 55 ) {
++			if ( s_hitTickSnd ) {
++				cgi_S_StartLocalSound( s_hitTickSnd, CHAN_LOCAL_SOUND );
++			}
++			s_lastHitAudioTime = cg.time;
++		}
++	}
+ }
+ 
+ /*
+@@ -2543,6 +2748,7 @@ static void CG_Draw2D( void )
+ 		}
+ 
+ 		CG_DrawTeleportEffects();
++		CG_DrawModernScreenFeedback();
+ 		CG_DrawStats();
+ 		CG_DrawAmmoWarning();
+ 		CG_DrawCrosshair();
+diff --git a/efgame/src/cgame/cg_effects.cpp b/efgame/src/cgame/cg_effects.cpp
+index c39cd31..1620198 100755
+--- a/efgame/src/cgame/cg_effects.cpp
++++ b/efgame/src/cgame/cg_effects.cpp
+@@ -581,3 +581,161 @@ void CG_EnergyGibs( int owner, vec3_t origin )
+ 		}
+ 	}
+ }
++
++/*
++==================
++CG_GoreImpact
++
++Toggleable species-accurate blood/ichor sprays, Borg/bot sparks,
++persistent wall & floor splatter decals, and heavy/overkill death bursts.
++Controlled by cg_gore: 0 = vanilla T-rated, 1 = standard, 2 = heavy/overkill.
++==================
++*/
++static qhandle_t s_goreSplat[2];
++static qhandle_t s_goreDrop;
++static int s_goreInitTime = -1;
++
++static void CG_EnsureGoreMedia( void ) {
++	if ( s_goreInitTime >= 0 && cg.time >= s_goreInitTime ) {
++		return;
++	}
++	s_goreSplat[0] = cgi_R_RegisterShader( "gfx/gore/splat1" );
++	s_goreSplat[1] = cgi_R_RegisterShader( "gfx/gore/splat2" );
++	s_goreDrop = cgi_R_RegisterShader( "gfx/gore/drop" );
++	if ( !s_goreDrop ) {
++		s_goreDrop = cgs.media.whiteShader;
++	}
++	s_goreInitTime = cg.time;
++}
++
++void CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill ) {
++	if ( !cg_gore.integer || !cg.snap ) {
++		return;
++	}
++
++	CG_EnsureGoreMedia();
++
++	int level = cg_gore.integer >= 2 ? 2 : 1;
++	qboolean isRobotic = qfalse;
++	qboolean isBorg = qfalse;
++	vec3_t startRGB, endRGB;
++
++	switch ( team ) {
++	case TEAM_KLINGON:
++		VectorSet( startRGB, 0.78f, 0.14f, 0.42f );
++		VectorSet( endRGB,   0.45f, 0.06f, 0.24f );
++		break;
++	case TEAM_BORG:
++		isBorg = qtrue;
++		VectorSet( startRGB, 0.08f, 0.16f, 0.10f );
++		VectorSet( endRGB,   0.03f, 0.06f, 0.04f );
++		break;
++	case TEAM_8472:
++	case TEAM_PARASITE:
++		VectorSet( startRGB, 0.35f, 0.85f, 0.12f );
++		VectorSet( endRGB,   0.15f, 0.45f, 0.05f );
++		break;
++	case TEAM_BOTS:
++	case TEAM_FORGE:
++	case TEAM_STASIS:
++		isRobotic = qtrue;
++		VectorSet( startRGB, 1.0f, 0.72f, 0.25f );
++		VectorSet( endRGB,   0.60f, 0.20f, 0.05f );
++		break;
++	default:
++		VectorSet( startRGB, 0.62f, 0.03f, 0.03f );
++		VectorSet( endRGB,   0.32f, 0.01f, 0.01f );
++		break;
++	}
++
++	vec3_t baseDir;
++	VectorCopy( dir, baseDir );
++	if ( VectorNormalize( baseDir ) < 0.01f ) {
++		VectorSet( baseDir, 0.0f, 0.0f, 1.0f );
++	}
++
++	int clampedDmg = damage < 1 ? 1 : ( damage > 120 ? 120 : damage );
++	int count = 6 + ( clampedDmg / 10 );
++	if ( isKill ) {
++		count += ( clampedDmg >= 40 ) ? 18 : 12;
++	}
++	if ( level >= 2 ) {
++		count = (int)( count * 1.6f );
++	}
++	if ( count > 44 ) {
++		count = 44;
++	}
++
++	// Directional liquid droplet spray (or sparks for bots)
++	for ( int i = 0; i < count; i++ ) {
++		vec3_t pOrg, vel, accel;
++		VectorCopy( origin, pOrg );
++		pOrg[0] += crandom() * 5.0f;
++		pOrg[1] += crandom() * 5.0f;
++		pOrg[2] += crandom() * 6.0f;
++
++		float speed = ( isKill ? 110.0f : 70.0f ) + random() * ( isKill ? 210.0f : 130.0f );
++		VectorScale( baseDir, speed, vel );
++		vel[0] += crandom() * ( isKill ? 110.0f : 70.0f );
++		vel[1] += crandom() * ( isKill ? 110.0f : 70.0f );
++		vel[2] += ( isKill ? 95.0f : 45.0f ) + random() * 90.0f;
++
++		VectorSet( accel, 0.0f, 0.0f, isRobotic ? -380.0f : -520.0f );
++
++		float scale = isRobotic ? ( 1.6f + random() * 2.2f ) : ( 3.0f + random() * ( isKill ? 7.0f : 4.5f ) );
++		float dscale = isRobotic ? -1.5f : ( 2.5f + random() * 4.0f );
++		float life = isRobotic ? ( 240.0f + random() * 260.0f ) : ( 380.0f + random() * 420.0f );
++
++		FX_AddSprite( pOrg, vel, accel, scale, dscale,
++			0.92f, 0.0f, startRGB, endRGB,
++			random() * 360.0f, isRobotic ? 0.45f : 0.12f,
++			life, s_goreDrop, 0 );
++	}
++
++	// Extra Borg nanoprobe / electrical cyan-green sparks
++	if ( isBorg ) {
++		vec3_t sparkStart = { 0.25f, 0.95f, 0.65f };
++		vec3_t sparkEnd   = { 0.05f, 0.35f, 0.20f };
++		int sparks = isKill ? 12 : 5;
++		if ( level >= 2 ) sparks += 6;
++		for ( int i = 0; i < sparks; i++ ) {
++			vec3_t pOrg, vel, accel;
++			VectorCopy( origin, pOrg );
++			VectorSet( vel, crandom() * 190.0f, crandom() * 190.0f, 50.0f + random() * 150.0f );
++			VectorSet( accel, 0.0f, 0.0f, -420.0f );
++			FX_AddSprite( pOrg, vel, accel, 1.5f + random() * 2.0f, -1.5f,
++				1.0f, 0.0f, sparkStart, sparkEnd,
++				random() * 360.0f, 0.5f, 220.0f + random() * 240.0f,
++				s_goreDrop, 0 );
++		}
++	}
++
++	// Persistent wall & floor splatter decals (skip purely robotic targets)
++	if ( !isRobotic && s_goreSplat[0] ) {
++		vec3_t endPos;
++		trace_t tr;
++
++		// Behind target along hit direction
++		VectorMA( origin, 128.0f, baseDir, endPos );
++		CG_Trace( &tr, origin, NULL, NULL, endPos, -1, MASK_SOLID );
++		if ( tr.fraction < 1.0f && tr.entityNum == ENTITYNUM_WORLD ) {
++			float radius = ( isKill ? 16.0f : 10.0f ) + random() * ( level >= 2 ? 12.0f : 6.0f );
++			qhandle_t sh = s_goreSplat[ ( rand() & 1 ) && s_goreSplat[1] ? 1 : 0 ];
++			CG_ImpactMark( sh, tr.endpos, tr.plane.normal, random() * 360.0f,
++				startRGB[0], startRGB[1], startRGB[2], 0.88f, qtrue, radius, qfalse );
++		}
++
++		// Floor pool on kills or heavy hits
++		if ( isKill || clampedDmg >= 20 ) {
++			VectorCopy( origin, endPos );
++			endPos[2] -= 96.0f;
++			CG_Trace( &tr, origin, NULL, NULL, endPos, -1, MASK_SOLID );
++			if ( tr.fraction < 1.0f && tr.entityNum == ENTITYNUM_WORLD ) {
++				float radius = ( isKill ? 20.0f : 14.0f ) + random() * ( level >= 2 ? 14.0f : 8.0f );
++				qhandle_t sh = s_goreSplat[ ( rand() & 1 ) && s_goreSplat[1] ? 1 : 0 ];
++				CG_ImpactMark( sh, tr.endpos, tr.plane.normal, random() * 360.0f,
++					startRGB[0], startRGB[1], startRGB[2], 0.90f, qtrue, radius, qfalse );
++			}
++		}
++	}
++}
+diff --git a/efgame/src/cgame/cg_local.h b/efgame/src/cgame/cg_local.h
+index 948f67a..412fa94 100755
+--- a/efgame/src/cgame/cg_local.h
++++ b/efgame/src/cgame/cg_local.h
+@@ -46,7 +46,7 @@
+ #define	MAX_STEP_CHANGE		32
+ 
+ #define	MAX_VERTS_ON_POLY	10
+-#define	MAX_MARK_POLYS		256
++#define	MAX_MARK_POLYS		1024
+ 
+ #define STAT_MINUS			10	// num frame for '-' stats digit
+ 
+@@ -585,6 +585,11 @@ extern	vmCvar_t		cg_gun_x;
+ extern	vmCvar_t		cg_gun_y;
+ extern	vmCvar_t		cg_gun_z;
+ extern	vmCvar_t		cg_drawGun;
++extern	vmCvar_t		cg_modernWeapons;
++extern	vmCvar_t		cg_gore;
++void	CG_ApplyWeaponCameraKick( vec3_t viewangles );
++void	CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill );
++void	CG_NotePlayerHit( qboolean isKill );
+ extern	vmCvar_t		cg_viewsize;
+ extern	vmCvar_t		cg_forceAspect;
+ extern	vmCvar_t		cg_autoswitch;
+diff --git a/efgame/src/cgame/cg_main.cpp b/efgame/src/cgame/cg_main.cpp
+index 4e452ec..c459f2d 100755
+--- a/efgame/src/cgame/cg_main.cpp
++++ b/efgame/src/cgame/cg_main.cpp
+@@ -97,6 +97,8 @@ vmCvar_t	cg_footsteps;
+ vmCvar_t	cg_addMarks;
+ vmCvar_t	cg_viewsize;
+ vmCvar_t	cg_drawGun;
++vmCvar_t	cg_modernWeapons;
++vmCvar_t	cg_gore;
+ vmCvar_t	cg_gun_frame;
+ vmCvar_t	cg_gun_x;
+ vmCvar_t	cg_gun_y;
+@@ -145,6 +147,8 @@ cvarTable_t		cvarTable[] = {
+ 	{ &cg_forceAspect, "cg_forceAspect", "0", CVAR_ARCHIVE },   // 1 = pillarbox the 3D view to 4:3 (video menu Aspect Ratio toggle)
+ 	{ &cg_autoswitch, "cg_autoswitch", "1", CVAR_ARCHIVE },
+ 	{ &cg_drawGun, "cg_drawGun", "1", CVAR_ARCHIVE },
++	{ &cg_modernWeapons, "cg_modernWeapons", "1", CVAR_ARCHIVE },
++	{ &cg_gore, "cg_gore", "1", CVAR_ARCHIVE },
+ 	{ &cg_fov, "cg_fov", "80", CVAR_ARCHIVE },
+ 	{ &cg_viewsize, "cg_viewsize", "100", CVAR_ARCHIVE },
+ 	{ &cg_stereoSeparation, "cg_stereoSeparation", "0.4", CVAR_ARCHIVE  },
+diff --git a/efgame/src/cgame/cg_marks.cpp b/efgame/src/cgame/cg_marks.cpp
+index e704f2b..0942c6b 100755
+--- a/efgame/src/cgame/cg_marks.cpp
++++ b/efgame/src/cgame/cg_marks.cpp
+@@ -200,8 +200,8 @@ void CG_ImpactMark( qhandle_t markShader, const vec3_t origin, const vec3_t dir,
+ CG_AddMarks
+ ===============
+ */
+-#define	MARK_TOTAL_TIME		10000
+-#define	MARK_FADE_TIME		1000
++#define	MARK_TOTAL_TIME		75000
++#define	MARK_FADE_TIME		3000
+ 
+ void CG_AddMarks( void ) {
+ 	int			j;
+diff --git a/efgame/src/cgame/cg_view.cpp b/efgame/src/cgame/cg_view.cpp
+index 18da34a..2b6c9ad 100755
+--- a/efgame/src/cgame/cg_view.cpp
++++ b/efgame/src/cgame/cg_view.cpp
+@@ -853,6 +853,23 @@ static qboolean CG_CalcViewValues( void ) {
+ 	// shake the camera if necessary
+ 	CGCam_UpdateShake( cg.refdef.vieworg, cg.refdefViewAngles );
+ 
++	if ( !cg.renderingThirdPerson && !cg_vrPose.active ) {
++		CG_ApplyWeaponCameraKick( cg.refdefViewAngles );
++		if ( cg_modernWeapons.integer && cg.snap ) {
++			static float s_strafeRoll = 0.0f;
++			static int s_lastStrafeTime = 0;
++			float dt = ( cg.time > s_lastStrafeTime && ( cg.time - s_lastStrafeTime ) < 200 )
++				? (float)( cg.time - s_lastStrafeTime ) * 0.001f : 0.016f;
++			s_lastStrafeTime = cg.time;
++			float sideVel = DotProduct( cg.snap->ps.velocity, cg.refdef.viewaxis[1] );
++			float targetRoll = -sideVel * 0.0042f;
++			if ( targetRoll > 1.1f ) targetRoll = 1.1f;
++			if ( targetRoll < -1.1f ) targetRoll = -1.1f;
++			s_strafeRoll += ( targetRoll - s_strafeRoll ) * ( 1.0f - expf( -10.0f * dt ) );
++			cg.refdefViewAngles[ROLL] += s_strafeRoll;
++		}
++	}
++
+ 	// Doing this when the camera is directly above will look bad
+ 	if ( cg_thirdPerson.integer != CG_CAM_ABOVE )
+ 	{
+diff --git a/efgame/src/cgame/cg_weapons.cpp b/efgame/src/cgame/cg_weapons.cpp
+index 8c2e284..15e5270 100755
+--- a/efgame/src/cgame/cg_weapons.cpp
++++ b/efgame/src/cgame/cg_weapons.cpp
+@@ -424,6 +424,195 @@ int CG_MapTorsoToWeaponFrame( clientInfo_t *ci, int frame, int animNum, int weap
+ CG_CalculateWeaponPosition
+ ==============
+ */
++/*
++==============================================================================
++EF2-style modern weapon feel (toggleable via cg_modernWeapons)
++- Spring-damped viewmodel recoil kickback, muzzle rise, and subtle roll
++- Mouse-turn and strafe inertia sway
++- Subtle camera pitch kick
++- Continuous-beam tactile hum on Phaser / Dreadnought
++- Weapon-colored dynamic muzzle light
++==============================================================================
++*/
++typedef struct {
++	float	recoilBack;
++	float	recoilBackVel;
++	float	recoilPitch;
++	float	recoilPitchVel;
++	float	recoilRoll;
++	float	recoilRollVel;
++	float	camKickPitch;
++	float	camKickVel;
++	float	swayYaw;
++	float	swayPitch;
++	float	swayRoll;
++	vec3_t	lastViewAngles;
++	int		lastUpdateTime;
++} weaponFeelState_t;
++
++static weaponFeelState_t s_weapFeel;
++
++static void CG_SpringStep( float *pos, float *vel, float stiffness, float damping, float dt ) {
++	float accel = -stiffness * ( *pos ) - damping * ( *vel );
++	*vel += accel * dt;
++	*pos += ( *vel ) * dt;
++}
++
++static void CG_AddWeaponRecoilImpulse( int weapon, qboolean alt_fire ) {
++	float back = 1.0f;
++	float pitch = 1.2f;
++	float roll = 0.0f;
++	float cam = 0.30f;
++
++	switch ( weapon ) {
++	case WP_PHASER:
++		back = alt_fire ? 0.55f : 0.35f;
++		pitch = alt_fire ? 0.60f : 0.35f;
++		cam = alt_fire ? 0.20f : 0.12f;
++		break;
++	case WP_COMPRESSION_RIFLE:
++		back = alt_fire ? 3.2f : 1.4f;
++		pitch = alt_fire ? 4.2f : 1.8f;
++		roll = alt_fire ? ( ( rand() & 1 ) ? 1.1f : -1.1f ) : ( ( rand() & 1 ) ? 0.35f : -0.35f );
++		cam = alt_fire ? 1.25f : 0.45f;
++		break;
++	case WP_IMOD:
++		back = alt_fire ? 3.8f : 2.6f;
++		pitch = alt_fire ? 5.0f : 3.6f;
++		roll = ( rand() & 1 ) ? 0.9f : -0.9f;
++		cam = alt_fire ? 1.50f : 1.00f;
++		break;
++	case WP_SCAVENGER_RIFLE:
++	case WP_PROTON_GUN:
++		back = alt_fire ? 3.0f : 1.0f;
++		pitch = alt_fire ? 4.0f : 1.3f;
++		roll = ( rand() & 1 ) ? 0.4f : -0.4f;
++		cam = alt_fire ? 1.20f : 0.32f;
++		break;
++	case WP_STASIS:
++		back = alt_fire ? 2.8f : 2.0f;
++		pitch = alt_fire ? 3.4f : 2.5f;
++		cam = alt_fire ? 1.00f : 0.75f;
++		break;
++	case WP_GRENADE_LAUNCHER:
++		back = 3.4f;
++		pitch = 4.8f;
++		roll = ( rand() & 1 ) ? 1.2f : -1.2f;
++		cam = 1.40f;
++		break;
++	case WP_TETRION_DISRUPTOR:
++		back = alt_fire ? 1.2f : 0.8f;
++		pitch = alt_fire ? 1.5f : 1.0f;
++		roll = ( rand() & 1 ) ? 0.8f : -0.8f;
++		cam = alt_fire ? 0.40f : 0.25f;
++		break;
++	case WP_QUANTUM_BURST:
++		back = 4.4f;
++		pitch = 6.0f;
++		roll = ( rand() & 1 ) ? 1.4f : -1.4f;
++		cam = 1.80f;
++		break;
++	case WP_DREADNOUGHT:
++		back = alt_fire ? 3.2f : 0.5f;
++		pitch = alt_fire ? 4.2f : 0.5f;
++		cam = alt_fire ? 1.25f : 0.15f;
++		break;
++	default:
++		break;
++	}
++
++	s_weapFeel.recoilBack += back;
++	s_weapFeel.recoilPitch += pitch;
++	s_weapFeel.recoilRoll += roll;
++	s_weapFeel.camKickPitch += cam;
++
++	if ( s_weapFeel.recoilBack > 6.0f ) s_weapFeel.recoilBack = 6.0f;
++	if ( s_weapFeel.recoilPitch > 9.0f ) s_weapFeel.recoilPitch = 9.0f;
++	if ( s_weapFeel.recoilRoll > 4.0f ) s_weapFeel.recoilRoll = 4.0f;
++	if ( s_weapFeel.recoilRoll < -4.0f ) s_weapFeel.recoilRoll = -4.0f;
++	if ( s_weapFeel.camKickPitch > 3.0f ) s_weapFeel.camKickPitch = 3.0f;
++}
++
++static void CG_UpdateWeaponFeel( void ) {
++	if ( s_weapFeel.lastUpdateTime == cg.time ) {
++		return;
++	}
++	if ( cg.time < s_weapFeel.lastUpdateTime || ( cg.time - s_weapFeel.lastUpdateTime ) > 500 ) {
++		memset( &s_weapFeel, 0, sizeof( s_weapFeel ) );
++		VectorCopy( cg.refdefViewAngles, s_weapFeel.lastViewAngles );
++		s_weapFeel.lastUpdateTime = cg.time;
++		return;
++	}
++
++	float dt = (float)( cg.time - s_weapFeel.lastUpdateTime ) * 0.001f;
++	if ( dt < 0.001f ) dt = 0.001f;
++	if ( dt > 0.05f ) dt = 0.05f;
++	s_weapFeel.lastUpdateTime = cg.time;
++
++	// Critically damped springs for crisp snap-back with no rubbery wobble
++	CG_SpringStep( &s_weapFeel.recoilBack, &s_weapFeel.recoilBackVel, 200.0f, 26.0f, dt );
++	CG_SpringStep( &s_weapFeel.recoilPitch, &s_weapFeel.recoilPitchVel, 190.0f, 24.0f, dt );
++	CG_SpringStep( &s_weapFeel.recoilRoll, &s_weapFeel.recoilRollVel, 180.0f, 22.0f, dt );
++	CG_SpringStep( &s_weapFeel.camKickPitch, &s_weapFeel.camKickVel, 220.0f, 28.0f, dt );
++
++	// Subtle continuous-beam tactile hum for Phaser / Dreadnought primary
++	if ( cg.snap ) {
++		centity_t *pcent = &cg_entities[ cg.snap->ps.clientNum ];
++		if ( ( pcent->currentState.eFlags & EF_FIRING ) &&
++			( cg.snap->ps.weapon == WP_PHASER || cg.snap->ps.weapon == WP_DREADNOUGHT ) ) {
++			float hum = sinf( cg.time * 0.045f ) * 0.06f;
++			s_weapFeel.recoilBack += fabsf( hum ) * dt * 8.0f;
++			s_weapFeel.recoilPitch += hum * dt * 10.0f;
++		}
++	}
++
++	// Frame-rate-independent mouse-turn & lateral strafe inertia sway (EF2-style)
++	float dYaw = AngleSubtract( cg.refdefViewAngles[YAW], s_weapFeel.lastViewAngles[YAW] );
++	float dPitch = AngleSubtract( cg.refdefViewAngles[PITCH], s_weapFeel.lastViewAngles[PITCH] );
++	VectorCopy( cg.refdefViewAngles, s_weapFeel.lastViewAngles );
++
++	float yawVel = dYaw / dt;
++	float pitchVel = dPitch / dt;
++	float targetYaw = -yawVel * 0.018f;
++	float targetPitch = -pitchVel * 0.014f;
++	float sideSpeed = cg.snap ? DotProduct( cg.snap->ps.velocity, cg.refdef.viewaxis[1] ) : 0.0f;
++	float targetRoll = -sideSpeed * 0.014f;
++
++	if ( targetYaw > 5.5f ) targetYaw = 5.5f;
++	if ( targetYaw < -5.5f ) targetYaw = -5.5f;
++	if ( targetPitch > 4.0f ) targetPitch = 4.0f;
++	if ( targetPitch < -4.0f ) targetPitch = -4.0f;
++	if ( targetRoll > 4.5f ) targetRoll = 4.5f;
++	if ( targetRoll < -4.5f ) targetRoll = -4.5f;
++
++	float smooth = 1.0f - expf( -10.0f * dt );
++	s_weapFeel.swayYaw += ( targetYaw - s_weapFeel.swayYaw ) * smooth;
++	s_weapFeel.swayPitch += ( targetPitch - s_weapFeel.swayPitch ) * smooth;
++	s_weapFeel.swayRoll += ( targetRoll - s_weapFeel.swayRoll ) * smooth;
++}
++
++void CG_ApplyWeaponCameraKick( vec3_t viewangles ) {
++	if ( !cg_modernWeapons.integer ) {
++		return;
++	}
++	viewangles[PITCH] -= s_weapFeel.camKickPitch;
++}
++
++static void CG_GetMuzzleLightColor( int weapon, vec3_t color ) {
++	switch ( weapon ) {
++	case WP_PHASER:            VectorSet( color, 1.0f, 0.55f, 0.15f ); break;
++	case WP_COMPRESSION_RIFLE: VectorSet( color, 0.35f, 0.85f, 1.0f ); break;
++	case WP_IMOD:              VectorSet( color, 0.20f, 1.0f, 0.70f ); break;
++	case WP_SCAVENGER_RIFLE:   VectorSet( color, 1.0f, 0.80f, 0.25f ); break;
++	case WP_STASIS:            VectorSet( color, 0.55f, 0.45f, 1.0f ); break;
++	case WP_GRENADE_LAUNCHER:  VectorSet( color, 1.0f, 0.55f, 0.20f ); break;
++	case WP_TETRION_DISRUPTOR: VectorSet( color, 0.35f, 1.0f, 0.45f ); break;
++	case WP_QUANTUM_BURST:     VectorSet( color, 0.45f, 0.85f, 1.0f ); break;
++	case WP_DREADNOUGHT:       VectorSet( color, 0.30f, 0.70f, 1.0f ); break;
++	default:                   VectorSet( color, 1.0f, 0.75f, 0.35f ); break;
++	}
++}
++
+ void CG_CalculateWeaponPosition( vec3_t origin, vec3_t angles ) 
+ {
+ 	float	scale;
+@@ -470,6 +659,19 @@ void CG_CalculateWeaponPosition( vec3_t origin, vec3_t angles )
+ 	angles[ROLL] += scale * fracsin * 0.01;
+ 	angles[YAW] += scale * fracsin * 0.01;
+ 	angles[PITCH] += (scale * 0.5f ) * fracsin * 0.01;
++
++	// EF2-style recoil kickback, muzzle rise, inertia sway, and gentle figure-8 breathing
++	if ( cg_modernWeapons.integer ) {
++		CG_UpdateWeaponFeel();
++		float breathX = sinf( cg.time * 0.0018f );
++		float breathY = sinf( cg.time * 0.0036f );
++		angles[PITCH] -= s_weapFeel.recoilPitch + s_weapFeel.swayPitch - breathY * 0.30f;
++		angles[YAW]   += s_weapFeel.swayYaw + breathX * 0.35f;
++		angles[ROLL]  += s_weapFeel.recoilRoll + s_weapFeel.swayRoll;
++		VectorMA( origin, -s_weapFeel.recoilBack, cg.refdef.viewaxis[0], origin );
++		VectorMA( origin, s_weapFeel.swayYaw * 0.18f + s_weapFeel.swayRoll * 0.12f + breathX * 0.18f, cg.refdef.viewaxis[1], origin );
++		VectorMA( origin, s_weapFeel.recoilBack * 0.12f - s_weapFeel.swayPitch * 0.14f + breathY * 0.12f, cg.refdef.viewaxis[2], origin );
++	}
+ }
+ 
+ /*
+@@ -689,6 +891,28 @@ void CG_AddViewWeapon( playerState_t *ps ) {
+ 		CG_PositionRotatedEntityOnTag( &flash, &gun, weapon->weaponModel, "tag_flash", NULL);
+ 	}
+ 
++	// Emit a smooth-fading weapon-colored dynamic light for our Vulkan per-pixel lighting + ACES bloom
++	if ( cg_modernWeapons.integer ) {
++		int flashAge = cg.time - cg_entities[ cg.snap->ps.clientNum ].muzzleFlashTime;
++		qboolean continuous = ( ( ps->weapon == WP_PHASER || ps->weapon == WP_DREADNOUGHT ) &&
++								( cent->currentState.eFlags & EF_FIRING ) );
++		int maxAge = MUZZLE_FLASH_TIME + 40;
++		if ( continuous || ( flashAge >= 0 && flashAge <= maxAge ) ) {
++			float fade = continuous ? 0.85f : ( 1.0f - (float)flashAge / (float)maxAge );
++			vec3_t dcolor;
++			CG_GetMuzzleLightColor( ps->weapon, dcolor );
++			cgi_R_AddLightToScene( flash.origin, 140.0f + 90.0f * fade, dcolor[0] * fade, dcolor[1] * fade, dcolor[2] * fade );
++		}
++
++		// Soft pulsing real-time scanning light for the Tricorder in dark corridors
++		if ( ps->weapon == WP_TRICORDER ) {
++			float pulse = 0.85f + 0.15f * sinf( cg.time * 0.008f );
++			qboolean scanning = ( cent->currentState.eFlags & EF_FIRING ) ? qtrue : qfalse;
++			float radius = ( scanning ? 240.0f : 165.0f ) * pulse;
++			cgi_R_AddLightToScene( flash.origin, radius, 0.30f * pulse, 0.75f * pulse, 1.0f * pulse );
++		}
++	}
++
+ 	if (cent->gent && cent->gent->client)
+ 	{
+ 		VectorCopy(flash.origin, cent->gent->client->renderInfo.muzzlePoint);
+@@ -1113,6 +1337,10 @@ void CG_FireWeapon( centity_t *cent, qboolean alt_fire )
+ 	// append the flash to the weapon model
+ 	cent->muzzleFlashTime = cg.time;
+ 
++	if ( cg_modernWeapons.integer && cg.snap && ent->number == cg.snap->ps.clientNum ) {
++		CG_AddWeaponRecoilImpulse( ent->weapon, alt_fire );
++	}
++
+ 	// lightning type guns only does this this on initial press
+ 	if ( ent->weapon == WP_PHASER || ( ent->weapon == WP_DREADNOUGHT && !alt_fire )
+ 									|| ent->weapon == WP_BORG_DRILL || ent->weapon == WP_BORG_ASSIMILATOR )
+diff --git a/efgame/src/game/AI_Scavenger.cpp b/efgame/src/game/AI_Scavenger.cpp
+index 75485ce..774046b 100755
+--- a/efgame/src/game/AI_Scavenger.cpp
++++ b/efgame/src/game/AI_Scavenger.cpp
+@@ -806,21 +806,53 @@ static qboolean Scav_CheckLocalState( AIGroupInfo_t	&group )
+ 	switch ( NPCInfo->localState )
+ 	{
+ 	case LSTATE_UNDERFIRE:	//Under attack
+-		
+-		flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) ) ? qtrue : ( Q_irand( 0, 16 ) == 0 );
+-
+-		if ( flee )
++		if ( g_smartAI && g_smartAI->integer )
++		{
++			if ( TIMER_Done( NPC, "smartCoverCD" ) )
++			{
++				qboolean wounded = ( NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) );
++				flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) )
++					? qtrue
++					: ( wounded ? ( Q_irand( 0, 9 ) < 7 ) : ( Q_irand( 0, 9 ) < 3 ) );
++
++				if ( flee )
++				{
++					//Keep squadmates from all retreating at once so someone provides covering fire
++					if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] + group.numState[ SQUAD_RETREAT ] >= 2 ) )
++					{
++						NPCInfo->localState = LSTATE_NONE;
++						return qfalse;
++					}
++
++					if ( Scav_Flee() == qfalse )
++					{
++						if ( Scav_TakeCover() == qfalse )
++						{
++							if ( wounded || Scav_TakePosition() == qfalse )
++								return qfalse;
++						}
++					}
++					TIMER_Set( NPC, "smartCoverCD", Q_irand( 3500, 6000 ) );
++				}
++			}
++		}
++		else
+ 		{
+-			//Make sure we're the only one doing this, or else we can have big navigational problems
+-			if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] > 2 ) && ( group.numState[ SQUAD_RETREAT ] > 2 ) )
+-				return qfalse;
++			flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) ) ? qtrue : ( Q_irand( 0, 16 ) == 0 );
+ 
+-			//Try and flee
+-			if ( Scav_Flee() == qfalse )
++			if ( flee )
+ 			{
+-				//Try to at least find cover
+-				if ( Scav_TakeCover() == qfalse )
++				//Make sure we're the only one doing this, or else we can have big navigational problems
++				if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] > 2 ) && ( group.numState[ SQUAD_RETREAT ] > 2 ) )
+ 					return qfalse;
++
++				//Try and flee
++				if ( Scav_Flee() == qfalse )
++				{
++					//Try to at least find cover
++					if ( Scav_TakeCover() == qfalse )
++						return qfalse;
++				}
+ 			}
+ 		}
+ 
+@@ -847,7 +879,7 @@ static qboolean Scav_CheckSquadState( AIGroupInfo_t	&group )
+ 	//If we're at point, fire away
+ 	if ( NPCInfo->squadState == SQUAD_POINT )
+ 	{
+-		if ( TIMER_Done( NPC, "stuck" ) )
++		if ( TIMER_Done( NPC, ( g_smartAI && g_smartAI->integer ) ? "stick" : "stuck" ) )
+ 		{
+ 			NPCInfo->squadState = SQUAD_STAND_AND_SHOOT;
+ 			return qfalse;
+@@ -901,17 +933,42 @@ static void Scav_Hunt( AIGroupInfo_t &group )
+ 		//See if we should run to a new spot
+ 		if ( TIMER_Done( NPC, "roamTime" ) )
+ 		{
+-			TIMER_Set( NPC, "roamTime", Q_irand( 4000, 8000 ) );
+-
+-			if ( ( Q_irand( 0, 5 ) == 0 ) && ( group.numState[ SQUAD_COVER ] <= 1 ) )
++			if ( g_smartAI && g_smartAI->integer )
+ 			{
+-				if ( Scav_TakeCover() )
+-					return;
++				qboolean wounded = ( NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) );
++				TIMER_Set( NPC, "roamTime", Q_irand( 2500, 5500 ) );
++
++				if ( ( wounded || Q_irand( 0, 4 ) < 2 ) && ( group.numState[ SQUAD_COVER ] <= 2 ) )
++				{
++					if ( Scav_TakeCover() )
++					{
++						TIMER_Set( NPC, "attackDelay", Q_irand( 300, 550 ) );
++						return;
++					}
++				}
++				else
++				{
++					if ( Scav_TakePosition() )
++					{
++						TIMER_Set( NPC, "attackDelay", Q_irand( 300, 550 ) );
++						return;
++					}
++				}
+ 			}
+ 			else
+ 			{
+-				if ( Scav_TakePosition() )
+-					return;
++				TIMER_Set( NPC, "roamTime", Q_irand( 4000, 8000 ) );
++
++				if ( ( Q_irand( 0, 5 ) == 0 ) && ( group.numState[ SQUAD_COVER ] <= 1 ) )
++				{
++					if ( Scav_TakeCover() )
++						return;
++				}
++				else
++				{
++					if ( Scav_TakePosition() )
++						return;
++				}
+ 			}
+ 		}
+ 
+diff --git a/efgame/src/game/NPC_behavior.cpp b/efgame/src/game/NPC_behavior.cpp
+index 215d26d..3c1769d 100755
+--- a/efgame/src/game/NPC_behavior.cpp
++++ b/efgame/src/game/NPC_behavior.cpp
+@@ -802,6 +802,28 @@ void NPC_BSEvadeAndShoot (void)
+ 	NPC_BSIdle();
+ }
+ 
++static signed char s_smartStrafeDir[MAX_GENTITIES];
++
++static qboolean SmartAI_IsTacticalHumanoid( gentity_t *ent )
++{
++	if ( !g_smartAI || !g_smartAI->integer || !ent || !ent->client || !ent->NPC || ent->s.number == 0 )
++		return qfalse;
++
++	switch ( ent->client->playerTeam )
++	{
++	case TEAM_STARFLEET:
++	case TEAM_SCAVENGERS:
++	case TEAM_KLINGON:
++	case TEAM_MALON:
++	case TEAM_HIROGEN:
++	case TEAM_IMPERIAL:
++	case TEAM_FORGE:
++		return qtrue;
++	default:
++		return qfalse;
++	}
++}
++
+ void NPC_BSRunAndShoot (void)
+ {
+ 	/*if(NPC->playerTeam && NPC->enemyTeam)
+@@ -837,9 +859,44 @@ void NPC_BSRunAndShoot (void)
+ 
+ 	if ( NPC->enemy )
+ 	{
++		// Smart AI: tactical humanoids seek cover when wounded
++		if ( SmartAI_IsTacticalHumanoid( NPC ) && !NPCInfo->hidingGoal &&
++			NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) &&
++			TIMER_Done( NPC, "smartCoverCD" ) )
++		{
++			int cp = NPC_FindCombatPoint( NPC->currentOrigin, NPC->currentOrigin, NPC->enemy->currentOrigin, ( CP_AVOID | CP_AVOID_ENEMY | CP_COVER ) );
++			if ( cp != -1 && NPC_SetCombatPoint( cp ) )
++			{
++				NPCInfo->combatPoint = cp;
++				NPC_SetMoveGoal( NPC, level.combatPoints[cp].origin, 16, qtrue );
++				TIMER_Set( NPC, "smartCoverCD", Q_irand( 6000, 9000 ) );
++				NPC_MoveToGoal();
++				NPC_UpdateAngles( qtrue, qtrue );
++				return;
++			}
++			TIMER_Set( NPC, "smartCoverCD", 3000 );
++		}
++
+ 		int monitor = NPC->cantHitEnemyCounter;
+ 		NPC_StandTrackAndShoot( NPCInfo->hidingGoal != NULL );
+ 
++		// Smart AI: subtle lateral strafing when firing from the open
++		if ( SmartAI_IsTacticalHumanoid( NPC ) && !( ucmd.forwardmove || ucmd.rightmove ) &&
++			ucmd.upmove >= 0 && ( ucmd.buttons & BUTTON_ATTACK ) )
++		{
++			if ( TIMER_Done( NPC, "smartStrafeDur" ) == qfalse )
++			{
++				ucmd.rightmove = s_smartStrafeDir[NPC->s.number] * 64;
++			}
++			else if ( TIMER_Done( NPC, "smartStrafeWait" ) )
++			{
++				s_smartStrafeDir[NPC->s.number] = ( Q_irand( 0, 1 ) == 0 ) ? -1 : 1;
++				TIMER_Set( NPC, "smartStrafeDur", Q_irand( 500, 900 ) );
++				TIMER_Set( NPC, "smartStrafeWait", Q_irand( 2500, 4500 ) );
++				ucmd.rightmove = s_smartStrafeDir[NPC->s.number] * 64;
++			}
++		}
++
+ 		if ( !(ucmd.buttons & BUTTON_ATTACK) && ucmd.upmove >= 0 && NPC->cantHitEnemyCounter > monitor )
+ 		{//not crouching and not firing
+ 			vec3_t	vec;
+diff --git a/efgame/src/game/NPC_reactions.cpp b/efgame/src/game/NPC_reactions.cpp
+index 0bfa3fb..89134c5 100755
+--- a/efgame/src/game/NPC_reactions.cpp
++++ b/efgame/src/game/NPC_reactions.cpp
+@@ -277,6 +277,32 @@ void NPC_Pain( gentity_t *self, gentity_t *other, int damage )
+ 
+ 	COOP_NoteAttacker( self, other );
+ 
++	// Smart AI: alert nearby same-team allies in the same room when a squadmate takes player fire
++	if ( g_smartAI && g_smartAI->integer &&
++		self->client && self->client->playerTeam != TEAM_FREE && self->client->playerTeam != TEAM_STARFLEET && self->client->playerTeam != TEAM_PLAYER &&
++		other->client && other->client->playerTeam == TEAM_PLAYER &&
++		TIMER_Done( self, "smartAlertCD" ) )
++	{
++		TIMER_Set( self, "smartAlertCD", 2000 );
++		for ( int i = 0; i < globals.num_entities; i++ )
++		{
++			gentity_t *ally = &g_entities[i];
++			if ( !ally->inuse || ally == self || ally->health <= 0 || !ally->client || !ally->NPC )
++				continue;
++			if ( ally->client->playerTeam != self->client->playerTeam )
++				continue;
++			if ( ally->enemy != NULL )
++				continue;
++			if ( ally->NPC->behaviorState == BS_SLEEP || ally->NPC->behaviorState == BS_WAIT )
++				continue;
++			if ( DistanceSquared( self->currentOrigin, ally->currentOrigin ) > ( 384.0f * 384.0f ) )
++				continue;
++			if ( !gi.inPVS( self->currentOrigin, ally->currentOrigin ) )
++				continue;
++			G_SetEnemy( ally, other );
++		}
++	}
++
+ 	//MCG: Ignore damage from your own team for now
+ 	if ( other->client )
+ 	{
+diff --git a/efgame/src/game/bg_pmove.cpp b/efgame/src/game/bg_pmove.cpp
+index 21e3a0e..be378fe 100755
+--- a/efgame/src/game/bg_pmove.cpp
++++ b/efgame/src/game/bg_pmove.cpp
+@@ -1888,7 +1888,7 @@ static void PM_BeginWeaponChange( int weapon ) {
+ 		PM_AddEvent( EV_CHANGE_WEAPON );
+ 	}
+ 	pm->ps->weaponstate = WEAPON_DROPPING;
+-	pm->ps->weaponTime += 200;
++	pm->ps->weaponTime += ( g_modernWeapons && g_modernWeapons->integer ) ? 110 : 200;
+ 	PM_SetAnim(pm,SETANIM_TORSO,TORSO_DROPWEAP1,SETANIM_FLAG_NORMAL);
+ 
+ 	if ( pm->gent && pm->gent->client )
+@@ -1919,7 +1919,7 @@ static void PM_FinishWeaponChange( void ) {
+ 
+ 	pm->ps->weapon = weapon;
+ 	pm->ps->weaponstate = WEAPON_RAISING;
+-	pm->ps->weaponTime += 250;
++	pm->ps->weaponTime += ( g_modernWeapons && g_modernWeapons->integer ) ? 130 : 250;
+ 	PM_SetAnim(pm,SETANIM_TORSO,TORSO_RAISEWEAP1,SETANIM_FLAG_NORMAL);
+ }
+ 
+diff --git a/efgame/src/game/g_combat.cpp b/efgame/src/game/g_combat.cpp
+index 88fd8e7..aeb3547 100755
+--- a/efgame/src/game/g_combat.cpp
++++ b/efgame/src/game/g_combat.cpp
+@@ -558,6 +558,32 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
+ 
+ 	self->takedamage = qfalse;	// no gibbing
+ 
++	// Toggleable species-accurate overkill/death burst
++	if ( self->client && !( self->s.eFlags & EF_NODRAW ) )
++	{
++		vec3_t deathPos, deathDir;
++		VectorCopy( self->currentOrigin, deathPos );
++		deathPos[2] += 20.0f;
++		if ( inflictor )
++		{
++			VectorSubtract( self->currentOrigin, inflictor->currentOrigin, deathDir );
++		}
++		else if ( attacker )
++		{
++			VectorSubtract( self->currentOrigin, attacker->currentOrigin, deathDir );
++		}
++		else
++		{
++			VectorSet( deathDir, 0.0f, 0.0f, 1.0f );
++		}
++		CG_GoreImpact( deathPos, deathDir, self->client->playerTeam, damage, qtrue );
++		if ( attacker && attacker->client && attacker->client->playerTeam == TEAM_PLAYER &&
++			self != attacker && self->client->playerTeam != TEAM_STARFLEET && self->client->playerTeam != TEAM_PLAYER )
++		{
++			CG_NotePlayerHit( qtrue );
++		}
++	}
++
+ 	// Sigh...borg shouldn't drop their weapon attachments when they die..
+ 	if ( self->client->playerTeam != TEAM_BORG )
+ 	{
+@@ -1537,6 +1563,49 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
+ 		}
+ 	}
+ 
++	// Toggleable species-accurate blood spray & splatter decals on hit
++	if ( take > 0 && targ->client && !( targ->s.eFlags & EF_NODRAW ) )
++	{
++		vec3_t hitPos, hitDir;
++		if ( point )
++		{
++			VectorCopy( point, hitPos );
++		}
++		else
++		{
++			VectorCopy( targ->currentOrigin, hitPos );
++			hitPos[2] += 16.0f;
++		}
++		if ( dir )
++		{
++			VectorCopy( newDir, hitDir );
++		}
++		else
++		{
++			VectorSet( hitDir, 0.0f, 0.0f, 1.0f );
++		}
++		CG_GoreImpact( hitPos, hitDir, targ->client->playerTeam, take, qfalse );
++		if ( attacker && attacker->client && attacker->client->playerTeam == TEAM_PLAYER &&
++			targ != attacker && targ->client->playerTeam != TEAM_STARFLEET && targ->client->playerTeam != TEAM_PLAYER )
++		{
++			CG_NotePlayerHit( qfalse );
++		}
++	}
++
++	// Directional damage indicator & shield shimmer feedback for the player
++	if ( targ->s.number == 0 && ( take > 0 || asave > 0 ) ) {
++		extern void CG_NotePlayerDamaged( const vec3_t attackerPos, qboolean shieldHit );
++		const float *srcPos = NULL;
++		if ( attacker && attacker != targ ) {
++			srcPos = attacker->currentOrigin;
++		} else if ( inflictor ) {
++			srcPos = inflictor->currentOrigin;
++		} else {
++			srcPos = point;
++		}
++		CG_NotePlayerDamaged( srcPos, ( asave > 0 && take <= 0 ) ? qtrue : qfalse );
++	}
++
+ 	// do the damage
+ 	if ( take || (dflags&DAMAGE_NO_DAMAGE) ) 
+ 	{
+diff --git a/efgame/src/game/g_local.h b/efgame/src/game/g_local.h
+index 8f7450a..6504ffd 100755
+--- a/efgame/src/game/g_local.h
++++ b/efgame/src/game/g_local.h
+@@ -181,6 +181,10 @@ extern	cvar_t	*g_teamKnockback;
+ extern	cvar_t	*g_fixFreezeBorg1;
+ extern	cvar_t	*g_snapVelocity;
+ extern	cvar_t	*g_showPaths;
++extern	cvar_t	*g_smartAI;
++extern	cvar_t	*g_modernWeapons;
++extern	void	CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill );
++extern	void	CG_NotePlayerHit( qboolean isKill );
+ 
+ //
+ // g_spawn.c
+diff --git a/efgame/src/game/g_main.cpp b/efgame/src/game/g_main.cpp
+index 0728eb5..fc9fe73 100755
+--- a/efgame/src/game/g_main.cpp
++++ b/efgame/src/game/g_main.cpp
+@@ -46,6 +46,8 @@ cvar_t	*g_teamKnockback;
+ cvar_t	*g_fixFreezeBorg1;
+ cvar_t	*g_snapVelocity;
+ cvar_t	*g_showPaths;
++cvar_t	*g_smartAI;
++cvar_t	*g_modernWeapons;
+ 
+ qboolean	stop_icarus = qfalse;
+ 
+@@ -171,6 +173,8 @@ void G_InitCvars( void ) {
+ 	g_fixFreezeBorg1 = gi.cvar( "g_fixFreezeBorg1", "1", CVAR_ARCHIVE );
+ 	g_snapVelocity = gi.cvar( "g_snapVelocity", "1", CVAR_CHEAT );
+ 	g_showPaths = gi.cvar( "g_showPaths", "", CVAR_ARCHIVE );
++	g_smartAI = gi.cvar( "g_smartAI", "1", CVAR_ARCHIVE );
++	g_modernWeapons = gi.cvar( "g_modernWeapons", "1", CVAR_ARCHIVE );
+ }
+ 
+ /*
