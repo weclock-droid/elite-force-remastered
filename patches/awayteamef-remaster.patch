@@ -1,4 +1,4 @@
-diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
+﻿diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
 index c8542bf..9730722 100755
 --- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
 +++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/blend.frag
@@ -138,6 +138,181 @@ index 756779e..ad9cec3 100755
 +
 +	out_color = vec4( result, 1.0 );
  }
+diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/compile.py b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/compile.py
+new file mode 100644
+index 0000000..d04d998
+--- /dev/null
++++ b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/compile.py
+@@ -0,0 +1,169 @@
++#!/usr/bin/env python3
++"""Cross-platform SPIR-V shader compiler for AwayTeamEF renderervk.
++
++Mirrors compile.bat exactly (all 75 SPIR-V arrays) and writes
++spirv/shader_data.c directly in the format expected by vk.c.
++"""
++import os
++import shutil
++import subprocess
++import sys
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++SPIRV_DIR = HERE / "spirv"
++OUT_FILE = SPIRV_DIR / "shader_data.c"
++TMP_SPV = SPIRV_DIR / "data.spv"
++
++
++def find_glslang() -> str:
++    env_sdk = os.environ.get("VULKAN_SDK")
++    candidates = []
++    if env_sdk:
++        candidates.append(str(Path(env_sdk) / "Bin" / "glslangValidator.exe"))
++        candidates.append(str(Path(env_sdk) / "bin" / "glslangValidator"))
++    found = shutil.which("glslangValidator")
++    if found:
++        candidates.append(found)
++    candidates.append(r"C:\msys64\clang64\bin\glslangValidator.exe")
++    for c in candidates:
++        if c and Path(c).is_file():
++            return c
++    sys.exit("ERROR: glslangValidator not found. Install shaderc or set VULKAN_SDK.")
++
++
++def format_hex_array(data: bytes, name: str) -> str:
++    line_length = 16
++    parts = [f"const unsigned char {name}[{len(data)}] = {{\n\t"]
++    last = len(data) - 1
++    for i, b in enumerate(data):
++        parts.append(f"0x{b:02X}")
++        if i != last:
++            if (i + 1) % line_length:
++                parts.append(", ")
++            else:
++                parts.append(",\n\t")
++    parts.append("\n};\n")
++    return "".join(parts)
++
++
++def compile_shader(glslang: str, stage: str, src: str, defines: list[str], out_name: str, chunks: list[str]) -> None:
++    cmd = [glslang, "-S", stage, "-V", "-o", str(TMP_SPV), str(HERE / src), *defines]
++    res = subprocess.run(cmd, capture_output=True, text=True)
++    if res.returncode != 0:
++        sys.stderr.write(f"FAILED: {' '.join(cmd)}\n")
++        if res.stdout:
++            sys.stderr.write(res.stdout + "\n")
++        if res.stderr:
++            sys.stderr.write(res.stderr + "\n")
++        if TMP_SPV.exists():
++            TMP_SPV.unlink()
++        sys.exit(res.returncode)
++    data = TMP_SPV.read_bytes()
++    TMP_SPV.unlink()
++    chunks.append(format_hex_array(data, out_name))
++
++
++def main() -> int:
++    glslang = find_glslang()
++    SPIRV_DIR.mkdir(parents=True, exist_ok=True)
++    if TMP_SPV.exists():
++        TMP_SPV.unlink()
++
++    chunks: list[str] = []
++
++    # Individual shaders (sorted alphabetically to match predictable order)
++    for p in sorted(HERE.glob("*.vert")):
++        compile_shader(glslang, "vert", p.name, [], f"{p.stem}_vert_spv", chunks)
++
++    for p in sorted(HERE.glob("*.frag")):
++        compile_shader(glslang, "frag", p.name, [], f"{p.stem}_frag_spv", chunks)
++
++    # Lighting shader variations
++    light_specs = [
++        ("vert", "light_vert.tmpl", [], "vert_light"),
++        ("vert", "light_vert.tmpl", ["-DUSE_FOG"], "vert_light_fog"),
++        ("frag", "light_frag.tmpl", [], "frag_light"),
++        ("frag", "light_frag.tmpl", ["-DUSE_FOG"], "frag_light_fog"),
++        ("frag", "light_frag.tmpl", ["-DUSE_LINE"], "frag_light_line"),
++        ("frag", "light_frag.tmpl", ["-DUSE_LINE", "-DUSE_FOG"], "frag_light_line_fog"),
++    ]
++    for stage, src, defs, name in light_specs:
++        compile_shader(glslang, stage, src, defs, name, chunks)
++
++    # Generic vertex shader variations
++    gen_vert_specs = [
++        ([], "vert_tx0"),
++        (["-DUSE_FOG"], "vert_tx0_fog"),
++        (["-DUSE_ENV"], "vert_tx0_env"),
++        (["-DUSE_FOG", "-DUSE_ENV"], "vert_tx0_env_fog"),
++        (["-DUSE_CLX_IDENT"], "vert_tx0_ident1"),
++        (["-DUSE_CLX_IDENT", "-DUSE_FOG"], "vert_tx0_ident1_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_ENV"], "vert_tx0_ident1_env"),
++        (["-DUSE_CLX_IDENT", "-DUSE_FOG", "-DUSE_ENV"], "vert_tx0_ident1_env_fog"),
++        (["-DUSE_FIXED_COLOR"], "vert_tx0_fixed"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_FOG"], "vert_tx0_fixed_fog"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_ENV"], "vert_tx0_fixed_env"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_FOG", "-DUSE_ENV"], "vert_tx0_fixed_env_fog"),
++        (["-DUSE_TX1"], "vert_tx1"),
++        (["-DUSE_TX1", "-DUSE_FOG"], "vert_tx1_fog"),
++        (["-DUSE_TX1", "-DUSE_ENV"], "vert_tx1_env"),
++        (["-DUSE_TX1", "-DUSE_FOG", "-DUSE_ENV"], "vert_tx1_env_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1"], "vert_tx1_ident1"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1", "-DUSE_FOG"], "vert_tx1_ident1_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1", "-DUSE_ENV"], "vert_tx1_ident1_env"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1", "-DUSE_FOG", "-DUSE_ENV"], "vert_tx1_ident1_env_fog"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1"], "vert_tx1_fixed"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1", "-DUSE_FOG"], "vert_tx1_fixed_fog"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1", "-DUSE_ENV"], "vert_tx1_fixed_env"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1", "-DUSE_FOG", "-DUSE_ENV"], "vert_tx1_fixed_env_fog"),
++        (["-DUSE_CL1", "-DUSE_TX1"], "vert_tx1_cl"),
++        (["-DUSE_CL1", "-DUSE_TX1", "-DUSE_FOG"], "vert_tx1_cl_fog"),
++        (["-DUSE_CL1", "-DUSE_TX1", "-DUSE_ENV"], "vert_tx1_cl_env"),
++        (["-DUSE_CL1", "-DUSE_TX1", "-DUSE_ENV", "-DUSE_FOG"], "vert_tx1_cl_env_fog"),
++        (["-DUSE_TX2"], "vert_tx2"),
++        (["-DUSE_TX2", "-DUSE_FOG"], "vert_tx2_fog"),
++        (["-DUSE_TX2", "-DUSE_ENV"], "vert_tx2_env"),
++        (["-DUSE_TX2", "-DUSE_ENV", "-DUSE_FOG"], "vert_tx2_env_fog"),
++        (["-DUSE_CL2", "-DUSE_TX2"], "vert_tx2_cl"),
++        (["-DUSE_CL2", "-DUSE_TX2", "-DUSE_FOG"], "vert_tx2_cl_fog"),
++        (["-DUSE_CL2", "-DUSE_TX2", "-DUSE_ENV"], "vert_tx2_cl_env"),
++        (["-DUSE_CL2", "-DUSE_TX2", "-DUSE_ENV", "-DUSE_FOG"], "vert_tx2_cl_env_fog"),
++    ]
++    for defs, name in gen_vert_specs:
++        compile_shader(glslang, "vert", "gen_vert.tmpl", defs, name, chunks)
++
++    # Generic fragment shader variations
++    gen_frag_specs = [
++        (["-DUSE_ATEST"], "frag_tx0"),
++        (["-DUSE_ATEST", "-DUSE_FOG"], "frag_tx0_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_ATEST"], "frag_tx0_ident1"),
++        (["-DUSE_CLX_IDENT", "-DUSE_ATEST", "-DUSE_FOG"], "frag_tx0_ident1_fog"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_ATEST"], "frag_tx0_fixed"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_ATEST", "-DUSE_FOG"], "frag_tx0_fixed_fog"),
++        (["-DUSE_ENT_COLOR", "-DUSE_ATEST"], "frag_tx0_ent"),
++        (["-DUSE_ENT_COLOR", "-DUSE_ATEST", "-DUSE_FOG"], "frag_tx0_ent_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_ATEST", "-DUSE_DF"], "frag_tx0_df"),
++        (["-DUSE_TX1"], "frag_tx1"),
++        (["-DUSE_TX1", "-DUSE_FOG"], "frag_tx1_fog"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1"], "frag_tx1_ident1"),
++        (["-DUSE_CLX_IDENT", "-DUSE_TX1", "-DUSE_FOG"], "frag_tx1_ident1_fog"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1"], "frag_tx1_fixed"),
++        (["-DUSE_FIXED_COLOR", "-DUSE_TX1", "-DUSE_FOG"], "frag_tx1_fixed_fog"),
++        (["-DUSE_CL1", "-DUSE_TX1"], "frag_tx1_cl"),
++        (["-DUSE_CL1", "-DUSE_TX1", "-DUSE_FOG"], "frag_tx1_cl_fog"),
++        (["-DUSE_TX2"], "frag_tx2"),
++        (["-DUSE_TX2", "-DUSE_FOG"], "frag_tx2_fog"),
++        (["-DUSE_CL2", "-DUSE_TX2"], "frag_tx2_cl"),
++        (["-DUSE_CL2", "-DUSE_TX2", "-DUSE_FOG"], "frag_tx2_cl_fog"),
++    ]
++    for defs, name in gen_frag_specs:
++        compile_shader(glslang, "frag", "gen_frag.tmpl", defs, name, chunks)
++
++    OUT_FILE.write_text("".join(chunks), encoding="utf-8")
++    print(f"Compiled {len(chunks)} SPIR-V shaders to {OUT_FILE} using {glslang}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag b/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag
 index becbd0e..7c45996 100755
 --- a/EFAndroid-SP/app/jni/efcode/renderervk/shaders/gamma.frag
@@ -1108,6 +1283,349 @@ index 8c2e284..15e5270 100755
  	// lightning type guns only does this this on initial press
  	if ( ent->weapon == WP_PHASER || ( ent->weapon == WP_DREADNOUGHT && !alt_fire )
  									|| ent->weapon == WP_BORG_DRILL || ent->weapon == WP_BORG_ASSIMILATOR )
+diff --git a/efgame/src/game/AI_Borg.cpp b/efgame/src/game/AI_Borg.cpp
+index 22867de..8a1627e 100755
+--- a/efgame/src/game/AI_Borg.cpp
++++ b/efgame/src/game/AI_Borg.cpp
+@@ -158,6 +158,8 @@ Borg_Backup
+ -------------------------
+ */
+ 
++extern cvar_t *g_smartAI;
++
+ void Borg_Backup( void )
+ {
+ 	if ( NPCInfo->standTime < level.time )
+@@ -229,12 +231,25 @@ void NPC_BSBorg_Weapon_Attack( void )
+ 		return;
+ 	}
+ 
+-	//Just right, stand and fire
++	//Just right, stand and fire (Smart AI: slow menacing lateral spread so Borg form a firing line)
+ 	if ( NPC_FaceEnemy() )
+ 	{
+ 		Borg_Weapon_Fire( qfalse );
+ 	}
+ 
++	if ( g_smartAI && g_smartAI->integer )
++	{
++		vec3_t right, testPos;
++		trace_t tr;
++		int side = ( ( level.time / 2200 + NPC->s.number ) & 1 ) ? 1 : -1;
++		AngleVectors( NPC->currentAngles, NULL, right, NULL );
++		VectorMA( NPC->currentOrigin, side * 40.0f, right, testPos );
++		if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
++		{
++			ucmd.rightmove = side * 48;
++		}
++	}
++
+ 	NPC_UpdateAngles( qtrue, qtrue );
+ }
+ 
+diff --git a/efgame/src/game/AI_Etherian.cpp b/efgame/src/game/AI_Etherian.cpp
+index 55d30f7..8337c25 100755
+--- a/efgame/src/game/AI_Etherian.cpp
++++ b/efgame/src/game/AI_Etherian.cpp
+@@ -8,6 +8,7 @@
+ 
+ extern void FX_StasisCharge( vec3_t origin, vec3_t dir, float perc_done );
+ extern void PM_SetLegsAnimTimer( gentity_t *ent, int *legsAnimTimer, int time );
++extern cvar_t *g_smartAI;
+ 
+ static void Etherian_Melee( void );
+ 
+@@ -213,6 +214,54 @@ static qboolean Etherian_AttemptFire( void )
+ 	return ( Q_irand( 0, attackLimit ) > attackChance );
+ }
+ 
++/*
++-------------------------
++Etherian_HasSolidGround
++-------------------------
++*/
++
++static qboolean Etherian_HasSolidGround( const vec3_t pos )
++{
++	vec3_t down;
++	trace_t tr;
++
++	VectorCopy( pos, down );
++	down[2] -= 48.0f;
++	gi.trace( &tr, pos, NULL, NULL, down, NPC->s.number, MASK_SOLID );
++	return ( tr.fraction < 1.0f && !tr.startsolid ) ? qtrue : qfalse;
++}
++
++/*
++-------------------------
++Etherian_SeekCover
++-------------------------
++*/
++
++static qboolean Etherian_SeekCover( void )
++{
++	if ( !NPC->enemy )
++		return qfalse;
++
++	int cp = NPC_FindCombatPoint( NPC->currentOrigin, NPC->currentOrigin, NPC->enemy->currentOrigin, ( CP_COVER | CP_AVOID_ENEMY ) );
++	if ( cp == -1 )
++		return qfalse;
++
++	// Reject cover points on upper walkways/ceilings so Etherians never float/climb organic walls
++	if ( fabs( level.combatPoints[cp].origin[2] - NPC->currentOrigin[2] ) > 48.0f )
++		return qfalse;
++
++	if ( !NPC_SetCombatPoint( cp ) )
++		return qfalse;
++
++	NPCInfo->combatPoint = cp;
++	NPCInfo->squadState = SQUAD_RETREAT;
++	NPC_SetMoveGoal( NPC, level.combatPoints[cp].origin, 16, qtrue );
++	TIMER_Set( NPC, "moveTimeout", 2200 );
++	TIMER_Set( NPC, "smartCover", Q_irand( 3500, 5500 ) );
++	TIMER_Set( NPC, "strafe", Q_irand( 1200, 2000 ) );
++	return qtrue;
++}
++
+ /*
+ -------------------------
+ Etherian_Strafe
+@@ -222,46 +271,41 @@ Etherian_Strafe
+ void Etherian_Strafe( void )
+ {
+ 	vec3_t	testpos, forward, right;
+-	int		dist = 64;
++	int		dist = ( g_smartAI && g_smartAI->integer ) ? Q_irand( 80, 128 ) : 64;
+ 	trace_t	trace;
+ 
+-	//Test left for clear movement and LOS
++	//Test left/right for clear movement AND solid ground underneath
+ 	AngleVectors( NPC->currentAngles, forward, right, NULL );
+ 
+ 	if ( Q_irand( 0, 1 ) )
+ 		dist *= -1;
+ 
+-	VectorMA( NPC->currentOrigin, dist, right, testpos );
+-
+-	NPCInfo->squadState = SQUAD_TRANSITION;
+-
+-	//Check that move
+-	if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) == qfalse )
++	for ( int attempt = 0; attempt < 2; attempt++ )
+ 	{
+-		if ( trace.fraction > 0.5f )
+-		{
+-			NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
+-			return;
+-		}
+-		else
+-		{
+-			VectorMA( right, -dist, right, testpos );
++		int d = ( attempt == 0 ) ? dist : -dist;
++		VectorMA( NPC->currentOrigin, d, right, testpos );
+ 
+-			if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) == qfalse )
++		if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) )
++		{
++			if ( Etherian_HasSolidGround( testpos ) )
+ 			{
+-				if ( trace.fraction > 0.5f )
+-				{
+-					NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
+-					return;
+-				}
++				NPCInfo->squadState = SQUAD_TRANSITION;
++				NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
++				TIMER_Set( NPC, "moveTimeout", 1600 );
++				return;
+ 			}
+-
+-			NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
++		}
++		else if ( trace.fraction > 0.5f && Etherian_HasSolidGround( trace.endpos ) )
++		{
++			NPCInfo->squadState = SQUAD_TRANSITION;
++			NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
++			TIMER_Set( NPC, "moveTimeout", 1600 );
+ 			return;
+ 		}
+ 	}
+ 
+-	NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
++	// Neither side had valid solid ground — abort strafe cleanly
++	NPCInfo->goalEntity = NULL;
+ }
+ 
+ /*
+@@ -275,6 +319,14 @@ qboolean Etherian_CheckMoveState( void )
+ 	//If we're moving, continue to do so
+ 	if ( ( NPCInfo->goalEntity != NPC->enemy ) && ( NPCInfo->goalEntity != NULL ) )
+ 	{
++		// Safety guard: never slide/float indefinitely if off the ground or timed out
++		if ( NPC->client->ps.groundEntityNum == ENTITYNUM_NONE || TIMER_Done( NPC, "moveTimeout" ) )
++		{
++			NPCInfo->squadState = SQUAD_STAND_AND_SHOOT;
++			NPCInfo->goalEntity = NULL;
++			return qfalse;
++		}
++
+ 		//Did we make it?
+ 		if ( NAV_HitNavGoal( NPC->currentOrigin, NPC->mins, NPC->maxs, NPCInfo->goalEntity->currentOrigin, 16 ) )
+ 		{
+@@ -329,14 +381,37 @@ static void Etherian_Ranged( void )
+ 		return;
+ 	}
+ 
++	//Smart AI: seek cover when hurt, or strafe laterally between ranged shots
++	if ( g_smartAI && g_smartAI->integer )
++	{
++		if ( NPC->health < (int)( NPC->max_health * 0.65f ) && TIMER_Done( NPC, "smartCover" ) )
++		{
++			if ( Etherian_SeekCover() )
++				return;
++		}
++	}
++
+ 	//See if we should fire at the player
+ 	if ( Etherian_AttemptFire() )
+ 	{
+ 		ucmd.buttons |= BUTTON_ATTACK;
+ 		NPC_ApplyWeaponFireDelay();
+ 
+-		NPCInfo->standTime = level.time + 1000;
++		NPCInfo->standTime = level.time + ( ( g_smartAI && g_smartAI->integer ) ? 500 : 1000 );
+ 		NPCInfo->weaponTime = level.time + Q_irand( 1000, 3000 );
++
++		if ( g_smartAI && g_smartAI->integer && TIMER_Done( NPC, "strafe" ) )
++		{
++			Etherian_Strafe();
++			TIMER_Set( NPC, "strafe", Q_irand( 1200, 2200 ) );
++			return;
++		}
++	}
++	else if ( g_smartAI && g_smartAI->integer && TIMER_Done( NPC, "strafe" ) )
++	{
++		Etherian_Strafe();
++		TIMER_Set( NPC, "strafe", Q_irand( 1200, 2200 ) );
++		return;
+ 	}
+ 
+ 	NPC_FaceEnemy( qtrue );
+@@ -451,6 +526,26 @@ void NPC_BSEtherian_Attack( void )
+ 		return;
+ 	}
+ 
++	//Smart AI: melee Etherians break LOS/seek cover when hurt and weave laterally at mid-range
++	if ( g_smartAI && g_smartAI->integer )
++	{
++		float dSq = DistanceSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
++		if ( dSq > ( 128.0f * 128.0f ) && dSq < ( 420.0f * 420.0f ) )
++		{
++			if ( NPC->health < (int)( NPC->max_health * 0.55f ) && TIMER_Done( NPC, "smartCover" ) )
++			{
++				if ( Etherian_SeekCover() )
++					return;
++			}
++			if ( TIMER_Done( NPC, "strafe" ) && Etherian_ClearLOS( NPC, NPC->enemy ) )
++			{
++				Etherian_Strafe();
++				TIMER_Set( NPC, "strafe", Q_irand( 1400, 2400 ) );
++				return;
++			}
++		}
++	}
++
+ 	//Otherwise charge in and attack
+ 	Etherian_Hunt( qtrue );
+ }
+\ No newline at end of file
+diff --git a/efgame/src/game/AI_Harvester.cpp b/efgame/src/game/AI_Harvester.cpp
+index f0a0f24..c1741e6 100755
+--- a/efgame/src/game/AI_Harvester.cpp
++++ b/efgame/src/game/AI_Harvester.cpp
+@@ -4,6 +4,8 @@
+ #include "anims.h"
+ #include "g_nav.h"
+ 
++extern cvar_t *g_smartAI;
++
+ /*
+ -------------------------
+ NPC_BSHarvester_Idle
+@@ -150,6 +152,25 @@ void NPC_BSHarvester_Attack( void )
+ 		NPCInfo->goalEntity = NPC->enemy;
+ 		NPCInfo->goalRadius = 12;
+ 		NPC_MoveToGoal();
++
++		// Smart AI: lateral evasive weave while closing in at mid-range (140..450 units)
++		if ( g_smartAI && g_smartAI->integer )
++		{
++			float dSq = DistanceHorizontalSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
++			if ( dSq > ( 140.0f * 140.0f ) && dSq < ( 450.0f * 450.0f ) )
++			{
++				vec3_t right, testPos;
++				trace_t tr;
++				int side = ( ( level.time / 1100 + NPC->s.number ) & 1 ) ? 1 : -1;
++				AngleVectors( NPC->currentAngles, NULL, right, NULL );
++				VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
++				if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
++				{
++					ucmd.rightmove = side * 110;
++				}
++			}
++		}
++
+ 		NPC_UpdateAngles( qtrue, qtrue );
+ 
+ 		// Add a small delay time so I don't attack immediately out of a run
+diff --git a/efgame/src/game/AI_Reaver.cpp b/efgame/src/game/AI_Reaver.cpp
+index f1c548a..7cf11d0 100755
+--- a/efgame/src/game/AI_Reaver.cpp
++++ b/efgame/src/game/AI_Reaver.cpp
+@@ -4,6 +4,8 @@
+ #include "anims.h"
+ #include "g_nav.h"
+ 
++extern cvar_t *g_smartAI;
++
+ void Reaver_Hunt( void );
+ void Reaver_Strike( gentity_t *target );
+ void Reaver_Attack( void );
+@@ -257,7 +259,8 @@ void Reaver_Ranged( float dist )
+ 	//See if we should leap at the player
+ 	if ( dist > MIN_JUMP_DIST_SQR )
+ 	{
+-		if ( ( Q_irand( 0, 50 ) > 48 ) && ( NPCInfo->jumpTime < level.time ) )
++		int jumpThreshold = ( g_smartAI && g_smartAI->integer ) ? 42 : 48;
++		if ( ( Q_irand( 0, 50 ) > jumpThreshold ) && ( NPCInfo->jumpTime < level.time ) )
+ 		{
+ 			if ( Reaver_JumpOK() )
+ 			{
+@@ -268,6 +271,24 @@ void Reaver_Ranged( float dist )
+ 	}
+ 
+ 	Reaver_Hunt();
++
++	// Smart AI: lateral strafe & brief backstep when hurt during ranged combat
++	if ( g_smartAI && g_smartAI->integer )
++	{
++		vec3_t right, testPos;
++		trace_t tr;
++		int side = ( ( level.time / 1200 + NPC->s.number ) & 1 ) ? 1 : -1;
++		AngleVectors( NPC->currentAngles, NULL, right, NULL );
++		VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
++		if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
++		{
++			ucmd.rightmove = side * 96;
++		}
++		if ( NPC->health < (int)( NPC->max_health * 0.5f ) && dist < ( 360.0f * 360.0f ) )
++		{
++			ucmd.forwardmove = -70;
++		}
++	}
+ }
+ 
+ /*
 diff --git a/efgame/src/game/AI_Scavenger.cpp b/efgame/src/game/AI_Scavenger.cpp
 index 75485ce..774046b 100755
 --- a/efgame/src/game/AI_Scavenger.cpp
@@ -1236,11 +1754,50 @@ index 75485ce..774046b 100755
  			}
  		}
  
+diff --git a/efgame/src/game/AI_Species8472.cpp b/efgame/src/game/AI_Species8472.cpp
+index 042ac88..f9260d7 100755
+--- a/efgame/src/game/AI_Species8472.cpp
++++ b/efgame/src/game/AI_Species8472.cpp
+@@ -151,6 +151,8 @@ Species_Strike
+ #define	STRIKE_DIST		64
+ #define STRIKE_DAMAGE	7
+ 
++extern cvar_t *g_smartAI;
++
+ void Species_Strike( gentity_t *target )
+ {
+ 	if ( NPC->client->fireDelay == 0 || NPC->client->fireDelay >= 200 )
+@@ -269,6 +271,23 @@ void NPC_BSSpecies_Attack( void )
+ 		}
+ 	}
+ 
+-	//Otherwise charge in and attack
++	//Otherwise charge in and attack (Smart AI: aggressive lateral flanking while closing in)
+ 	Species_Hunt();
++
++	if ( g_smartAI && g_smartAI->integer && NPC->enemy )
++	{
++		float dSq = DistanceSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
++		if ( dSq > ( 120.0f * 120.0f ) && dSq < ( 450.0f * 450.0f ) )
++		{
++			vec3_t right, testPos;
++			trace_t tr;
++			int side = ( ( level.time / 950 + NPC->s.number ) & 1 ) ? 1 : -1;
++			AngleVectors( NPC->currentAngles, NULL, right, NULL );
++			VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
++			if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
++			{
++				ucmd.rightmove = side * 120;
++			}
++		}
++	}
+ }
+\ No newline at end of file
 diff --git a/efgame/src/game/NPC_behavior.cpp b/efgame/src/game/NPC_behavior.cpp
-index 215d26d..3c1769d 100755
+index 215d26d..07a8276 100755
 --- a/efgame/src/game/NPC_behavior.cpp
 +++ b/efgame/src/game/NPC_behavior.cpp
-@@ -802,6 +802,28 @@ void NPC_BSEvadeAndShoot (void)
+@@ -802,6 +802,122 @@ void NPC_BSEvadeAndShoot (void)
  	NPC_BSIdle();
  }
  
@@ -1253,7 +1810,7 @@ index 215d26d..3c1769d 100755
 +
 +	switch ( ent->client->playerTeam )
 +	{
-+	case TEAM_STARFLEET:
++	// Keep friendly TEAM_STARFLEET squadmates out of enemy cover-retreat / erratic strafe logic
 +	case TEAM_SCAVENGERS:
 +	case TEAM_KLINGON:
 +	case TEAM_MALON:
@@ -1266,10 +1823,104 @@ index 215d26d..3c1769d 100755
 +	}
 +}
 +
++/*
++-------------------------
++SmartAI_PartnerClearLineOfFire
++Gently sidestep friendly TEAM_STARFLEET squadmates out of the player's crosshair
++without breaking scripted formation or follow behavior.
++-------------------------
++*/
++static void SmartAI_PartnerClearLineOfFire( void )
++{
++	if ( !g_smartAI || !g_smartAI->integer || !NPC || !NPC->client )
++		return;
++	if ( NPC->client->playerTeam != TEAM_STARFLEET )
++		return;
++	gentity_t *player = &g_entities[0];
++	if ( !player->inuse || !player->client || player->health <= 0 )
++		return;
++
++	vec3_t toNPC, pFwd, pRight;
++	VectorSubtract( NPC->currentOrigin, player->currentOrigin, toNPC );
++	toNPC[2] = 0;
++	float dist = VectorNormalize( toNPC );
++	if ( dist < 16.0f || dist > 140.0f )
++		return;
++
++	AngleVectors( player->client->ps.viewangles, pFwd, pRight, NULL );
++	pFwd[2] = 0;
++	VectorNormalize( pFwd );
++	if ( DotProduct( toNPC, pFwd ) <= 0.85f )
++		return;
++
++	// Step away from the player's aim line if solid ground is clear
++	float sideDot = DotProduct( toNPC, pRight );
++	int side = ( sideDot >= 0.0f ) ? 1 : -1;
++	vec3_t npcRight, testPos, down;
++	trace_t tr;
++	AngleVectors( NPC->currentAngles, NULL, npcRight, NULL );
++	VectorMA( NPC->currentOrigin, side * 36.0f, npcRight, testPos );
++	if ( !NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
++		return;
++	VectorCopy( testPos, down );
++	down[2] -= 48.0f;
++	gi.trace( &tr, testPos, NULL, NULL, down, NPC->s.number, MASK_SOLID );
++	if ( tr.fraction < 1.0f && !tr.startsolid )
++	{
++		ucmd.rightmove = side * 90;
++	}
++}
++
++/*
++-------------------------
++SmartAI_PartnerEnsureWeapon
++Restore a Hazard Team partner's Compression Rifle if a scripted WP_NONE/WP_TRICORDER
++sequence left them empty-handed during live combat.
++-------------------------
++*/
++void SmartAI_PartnerEnsureWeapon( void )
++{
++	if ( !g_smartAI || !g_smartAI->integer || !NPC || !NPC->client || !NPC->NPC )
++		return;
++	if ( NPC->client->playerTeam != TEAM_STARFLEET || NPC->s.number == 0 )
++		return;
++	if ( !NPC->enemy || NPC->enemy->health <= 0 )
++		return;
++	int bs = NPCInfo->behaviorState;
++	if ( bs == BS_WAIT || bs == BS_IDLE || bs == BS_SAY || bs == BS_FACE )
++		return;
++
++	int weap = NPC->client->ps.weapon;
++	if ( weap != WP_NONE && weap != WP_TRICORDER )
++		return;
++
++	qboolean isHazard = qfalse;
++	if ( NPC->client->ps.stats[STAT_WEAPONS] & ( ( 1 << WP_COMPRESSION_RIFLE ) | ( 1 << WP_PHASER ) ) )
++	{
++		isHazard = qtrue;
++	}
++	else if ( NPC->NPC_type && (
++		!Q_stricmp( NPC->NPC_type, "Chell" ) ||
++		!Q_stricmp( NPC->NPC_type, "Telsia" ) ||
++		!Q_stricmp( NPC->NPC_type, "Foster" ) ||
++		!Q_stricmp( NPC->NPC_type, "Chang" ) ||
++		!Q_stricmp( NPC->NPC_type, "Biessman" ) ||
++		!Q_stricmp( NPC->NPC_type, "Munro" ) ) )
++	{
++		isHazard = qtrue;
++	}
++
++	if ( isHazard )
++	{
++		NPC->client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_COMPRESSION_RIFLE );
++		NPC_ChangeWeapon( WP_COMPRESSION_RIFLE );
++	}
++}
++
  void NPC_BSRunAndShoot (void)
  {
  	/*if(NPC->playerTeam && NPC->enemyTeam)
-@@ -837,9 +859,44 @@ void NPC_BSRunAndShoot (void)
+@@ -837,9 +953,48 @@ void NPC_BSRunAndShoot (void)
  
  	if ( NPC->enemy )
  	{
@@ -1294,6 +1945,10 @@ index 215d26d..3c1769d 100755
  		int monitor = NPC->cantHitEnemyCounter;
  		NPC_StandTrackAndShoot( NPCInfo->hidingGoal != NULL );
  
++		// Keep friendly Hazard Team partners armed and out of the player's line of fire
++		SmartAI_PartnerEnsureWeapon();
++		SmartAI_PartnerClearLineOfFire();
++
 +		// Smart AI: subtle lateral strafing when firing from the open
 +		if ( SmartAI_IsTacticalHumanoid( NPC ) && !( ucmd.forwardmove || ucmd.rightmove ) &&
 +			ucmd.upmove >= 0 && ( ucmd.buttons & BUTTON_ATTACK ) )
@@ -1314,6 +1969,24 @@ index 215d26d..3c1769d 100755
  		if ( !(ucmd.buttons & BUTTON_ATTACK) && ucmd.upmove >= 0 && NPC->cantHitEnemyCounter > monitor )
  		{//not crouching and not firing
  			vec3_t	vec;
+diff --git a/efgame/src/game/NPC_formation.cpp b/efgame/src/game/NPC_formation.cpp
+index f4976cc..8ca3f2c 100755
+--- a/efgame/src/game/NPC_formation.cpp
++++ b/efgame/src/game/NPC_formation.cpp
+@@ -2157,8 +2157,13 @@ NPC_BSFormation
+ -------------------------
+ */
+ 
++extern void SmartAI_PartnerEnsureWeapon( void );
++
+ void NPC_BSFormation(void)
+ {
++	// Self-heal: draw rifle if a scripted WP_NONE/WP_TRICORDER left a partner unarmed in combat
++	SmartAI_PartnerEnsureWeapon();
++
+ 	// EFSP self-heal: if we reached BS_FORMATION but were never enlisted into the squad
+ 	// (orphaned: iSquadPathIndex == -1), try to join now using our real squadPath. Once
+ 	// enlisted this is a no-op. Throttled per-entity so a member that genuinely has no
 diff --git a/efgame/src/game/NPC_reactions.cpp b/efgame/src/game/NPC_reactions.cpp
 index 0bfa3fb..89134c5 100755
 --- a/efgame/src/game/NPC_reactions.cpp
@@ -1351,6 +2024,50 @@ index 0bfa3fb..89134c5 100755
  	//MCG: Ignore damage from your own team for now
  	if ( other->client )
  	{
+diff --git a/efgame/src/game/NPC_utils.cpp b/efgame/src/game/NPC_utils.cpp
+index 40f7272..ca4a656 100755
+--- a/efgame/src/game/NPC_utils.cpp
++++ b/efgame/src/game/NPC_utils.cpp
+@@ -465,20 +465,37 @@ qboolean NPC_UpdateAngles ( qboolean doPitch, qboolean doYaw )
+ 
+ }
+ 
++extern cvar_t *g_smartAI;
++
+ void NPC_AimWiggle( vec3_t enemy_org )
+ {
+ 	//shoot for somewhere between the head and torso
+ 	//NOTE: yes, I know this looks weird, but it works
++	qboolean smart = ( g_smartAI && g_smartAI->integer ) ? qtrue : qfalse;
++	float xyScale = smart ? 0.22f : 0.3f;
++
+ 	if ( NPCInfo->aimErrorDebounceTime < level.time )
+ 	{
+-		NPCInfo->aimOfs[0] = 0.3*Q_flrand(NPC->enemy->mins[0], NPC->enemy->maxs[0]);
+-		NPCInfo->aimOfs[1] = 0.3*Q_flrand(NPC->enemy->mins[1], NPC->enemy->maxs[1]);
++		NPCInfo->aimOfs[0] = xyScale * Q_flrand(NPC->enemy->mins[0], NPC->enemy->maxs[0]);
++		NPCInfo->aimOfs[1] = xyScale * Q_flrand(NPC->enemy->mins[1], NPC->enemy->maxs[1]);
+ 		if ( NPC->enemy->maxs[2] > 0 )
+ 		{
+ 			NPCInfo->aimOfs[2] = NPC->enemy->maxs[2]*Q_flrand(0.0f, -1.0f);
+ 		}
+ 	}
+ 	VectorAdd( enemy_org, NPCInfo->aimOfs, enemy_org );
++
++	// Smart AI: partial horizontal predictive leading (~60%, capped at 0.45s)
++	// Punishes lazy straight-line strafing while active direction-changes & cover still dodge cleanly.
++	if ( smart && NPC->enemy && NPC->enemy->client )
++	{
++		float dist = Distance( NPC->currentOrigin, enemy_org );
++		float leadTime = ( dist / 1150.0f ) * 0.60f;
++		if ( leadTime > 0.45f )
++			leadTime = 0.45f;
++		enemy_org[0] += NPC->enemy->client->ps.velocity[0] * leadTime;
++		enemy_org[1] += NPC->enemy->client->ps.velocity[1] * leadTime;
++	}
+ }
+ 
+ /*
 diff --git a/efgame/src/game/bg_pmove.cpp b/efgame/src/game/bg_pmove.cpp
 index 21e3a0e..be378fe 100755
 --- a/efgame/src/game/bg_pmove.cpp
@@ -1497,3 +2214,47 @@ index 0728eb5..fc9fe73 100755
  }
  
  /*
+diff --git a/efgame/src/game/g_weapon.cpp b/efgame/src/game/g_weapon.cpp
+index 3f23027..de3faa3 100755
+--- a/efgame/src/game/g_weapon.cpp
++++ b/efgame/src/game/g_weapon.cpp
+@@ -443,6 +443,7 @@ void WP_FireIMOD ( gentity_t *ent, qboolean alt_fire )
+ */
+ 
+ #define SCAV_SPREAD			0.5
++extern cvar_t *g_smartAI;
+ #define SCAV_VELOCITY		1500
+ #define SCAV_DAMAGE			10
+ 
+@@ -488,7 +489,7 @@ void FireScavengerBullet( gentity_t *ent, vec3_t start, vec3_t dir, qboolean gre
+ 			
+ 			// Lowering velocity seemed to help the effect look a bit cooler from 3rd person, that way you see a volley
+ 			//	of bullets racing at you...
+-			velocity *= 0.5;
++			velocity *= ( g_smartAI && g_smartAI->integer ) ? 0.78f : 0.5f;
+ 		}
+ 		else
+ 		{	// Flags effect as being the full beefy version for the player
+@@ -597,9 +598,10 @@ void WP_FireScavenger( gentity_t *ent, qboolean alt_fire, qboolean greyscale )
+ 		if ( ent->client && ent->NPC && ent->client->playerTeam == TEAM_SCAVENGERS )
+ 		{
+ 			float	xofs, yofs;
++			float	spreadScale = ( g_smartAI && g_smartAI->integer ) ? 0.75f : 1.0f;
+ 
+-			xofs = angles[0] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) );
+-			yofs = angles[1] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) );
++			xofs = angles[0] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) * spreadScale );
++			yofs = angles[1] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) * spreadScale );
+ 
+ 			VectorSet( temp_ang, xofs, yofs, angles[2] );
+ 		}
+@@ -675,7 +677,8 @@ void FireStasisMissile( gentity_t *ent, vec3_t origin, vec3_t dir, int size )
+ 	bolt->s.pos.trTime = level.time;
+ 	VectorCopy( origin, bolt->s.pos.trBase );
+ 	
+-	VectorScale( dir, STASIS_VELOCITY + ( 50 * size ), bolt->s.pos.trDelta );
++	float baseVel = ( !COOP_IsPlayer( ent ) && g_smartAI && g_smartAI->integer ) ? 1200.0f : (float)STASIS_VELOCITY;
++	VectorScale( dir, baseVel + ( 50 * size ), bolt->s.pos.trDelta );
+ 	
+ 	SnapVector( bolt->s.pos.trDelta );			// save net bandwidth
+ 	VectorCopy (origin, bolt->currentOrigin);
