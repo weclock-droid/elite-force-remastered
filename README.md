@@ -10,6 +10,18 @@
 
 ---
 
+## Before & After Preview (Vanilla 2000 vs. Remastered)
+
+![Elite Force Vanilla 2000 vs Remastered Showcase](docs/assets/comparison_showcase.jpg)
+
+| USS Voyager Bridge | Borg Cube Corridor |
+| :---: | :---: |
+| ![Voyager Bridge Split](docs/assets/split_voy1.jpg) | ![Borg Cube Split](docs/assets/split_borg2.jpg) |
+| **Borg Beam-In & Weapons** | **LCARS Interface & Vector Fonts** |
+| ![Borg Beam-In Split](docs/assets/split_borg3.jpg) | ![LCARS Menu Split](docs/assets/split_menu.jpg) |
+
+---
+
 ## Highlights
 
 - **Vulkan PBR & Post-Processing Pipeline** (`AwayTeamEF` fork)

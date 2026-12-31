@@ -338,6 +338,35 @@
     .footer-text a { color: var(--gold); text-decoration: none; }
     .footer-text a:hover { text-decoration: underline; }
 
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .shot-card {
+      background: #141822;
+      border: 1px solid #262b3a;
+      border-radius: 12px;
+      overflow: hidden;
+      display: block;
+      text-decoration: none;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+
+    .shot-card:hover { transform: translateY(-2px); border-color: var(--gold); }
+    .shot-card img { width: 100%; display: block; height: auto; }
+    .shot-card span {
+      display: block;
+      padding: 8px 12px;
+      color: var(--gold);
+      font-size: 0.95rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      background: #10141e;
+    }
+
     @media (max-width: 780px) {
       .lcars-top, .lcars-body, footer { grid-template-columns: 1fr; }
       .elbow-top { border-top-left-radius: 28px; min-height: 68px; }
@@ -421,6 +450,29 @@
               <h4>Modern FPS Feel &amp; AI</h4>
               <p>WASD/raw-mouse controls, FOV 90, weapon sway, hit-markers, directional damage arcs, target HP bar, and smart cover-seeking AI.</p>
             </div>
+          </div>
+          <h3>Before &amp; After Preview (Vanilla 2000 vs. Remastered)</h3>
+          <a class="shot-card" href="assets/comparison_showcase.jpg" target="_blank" rel="noopener">
+            <img src="assets/comparison_showcase.jpg" alt="Elite Force Vanilla 2000 vs Remastered full showcase" />
+            <span>Full 4-Scene Comparison (Click to Open Full Size)</span>
+          </a>
+          <div class="gallery-grid">
+            <a class="shot-card" href="assets/split_voy1.jpg" target="_blank" rel="noopener">
+              <img src="assets/split_voy1.jpg" alt="USS Voyager Bridge before and after" />
+              <span>USS Voyager Bridge</span>
+            </a>
+            <a class="shot-card" href="assets/split_borg2.jpg" target="_blank" rel="noopener">
+              <img src="assets/split_borg2.jpg" alt="Borg Cube Corridor before and after" />
+              <span>Borg Cube Corridor</span>
+            </a>
+            <a class="shot-card" href="assets/split_borg3.jpg" target="_blank" rel="noopener">
+              <img src="assets/split_borg3.jpg" alt="Borg Beam-In and Weapons before and after" />
+              <span>Borg Beam-In &amp; Weapons</span>
+            </a>
+            <a class="shot-card" href="assets/split_menu.jpg" target="_blank" rel="noopener">
+              <img src="assets/split_menu.jpg" alt="LCARS Interface and Vector Fonts before and after" />
+              <span>LCARS Interface &amp; Vector Fonts</span>
+            </a>
           </div>
           <h3>Numbered .pk3 Load Order</h3>
           <p>
